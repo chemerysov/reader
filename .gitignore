@@ -1,0 +1,9 @@
+# macOS Finder metadata
+.DS_Store
+
+node_modules/
+dist/
+*.local
+*.log
+
+docs/internal/

@@ -1,0 +1,21 @@
+// Messages between the page and the speech worker.
+
+export type Device = "webgpu" | "wasm"
+
+export type ToWorker =
+  | { type: "split"; requestId: number; text: string }
+  | { type: "generate"; requestId: number; index: number; text: string }
+
+export type FromWorker =
+  | { type: "loading"; device: Device; progress: number | null }
+  | { type: "ready"; device: Device }
+  | { type: "error"; message: string }
+  | { type: "chunks"; requestId: number; chunks: string[] }
+  | {
+      type: "audio"
+      requestId: number
+      index: number
+      samples: Float32Array<ArrayBuffer>
+      sampleRate: number
+    }
+  | { type: "failed"; requestId: number; index: number; message: string }
