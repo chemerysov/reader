@@ -7,3 +7,7 @@ dist/
 *.log
 
 docs/internal/
+
+# Agent instructions, kept elsewhere and linked here.
+CLAUDE.md
+AGENTS.md
