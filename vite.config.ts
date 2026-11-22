@@ -23,7 +23,7 @@ export default defineConfig({
     headers: crossOriginIsolation,
   },
   preview: {
-    port: 8012,
+    port: 8011,
     strictPort: true,
     headers: crossOriginIsolation,
   },
