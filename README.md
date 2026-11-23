@@ -6,7 +6,7 @@ Under development.
 
 ## Development
 
-Requires Node.js 22.12 or later and pnpm 12.
+Requires pnpm 12, which runs the Node.js and pnpm versions `package.json` names, downloading them if needed.
 
     pnpm install
     pnpm dev

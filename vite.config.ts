@@ -1,4 +1,3 @@
-import path from "node:path"
 import tailwindcss from "@tailwindcss/vite"
 import react from "@vitejs/plugin-react"
 import { defineConfig } from "vite"
@@ -12,10 +11,9 @@ const crossOriginIsolation = {
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],
+  // The @/ imports, as the tsconfig's paths define them.
   resolve: {
-    alias: {
-      "@": path.resolve(import.meta.dirname, "./src/"),
-    },
+    tsconfigPaths: true,
   },
   server: {
     port: 8011,

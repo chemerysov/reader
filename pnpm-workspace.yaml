@@ -1,3 +1,6 @@
+# Versions must have been published for a week before they are installed.
+minimumReleaseAge: 10080
+
 # Install scripts of these packages only fetch or build Node.js binaries,
 # which the browser app never uses.
 allowBuilds:
