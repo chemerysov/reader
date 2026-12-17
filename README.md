@@ -1,8 +1,8 @@
 # reader
 
-Reads text aloud in the browser.
+Reads text aloud in the browser, at https://reader.chemerysov.dev.
 
-Under development.
+The voice is Kokoro-82M, a speech model that runs in the browser, so the text never leaves the device. The first reading downloads the model from Hugging Face (326 MB with WebGPU, 93 MB without), and the browser keeps it.
 
 ## Development
 
@@ -11,7 +11,7 @@ Requires pnpm 12, which runs the Node.js and pnpm versions `package.json` names,
     pnpm install
     pnpm dev
 
-The app runs at http://localhost:8011. On first use it downloads the Kokoro speech model from Hugging Face (326 MB with WebGPU, 88 MB without) and keeps it in the browser's cache.
+The app runs at http://localhost:8011.
 
 ## Use of AI
 
