@@ -1,5 +1,5 @@
 import { cn } from "cn"
-import { Pencil, ZoomIn, ZoomOut } from "lucide-react"
+import { Check, Pencil, ZoomIn, ZoomOut } from "lucide-react"
 import {
   type ReactNode,
   useEffect,
@@ -47,7 +47,8 @@ function isEditable(target: EventTarget | null): boolean {
 export function App() {
   const [text, setText] = useState("")
   // The text is written in the field and read in the view: pasting into the
-  // empty field, leaving it or reading shows the view, and Edit the field.
+  // empty field, leaving it, Done editing or reading shows the view, and Edit
+  // the field.
   const [editing, setEditing] = useState(true)
   const [textSize, setTextSize] = useState(textSizes.saved)
   const { state, player } = useSpeechPlayer()
@@ -59,19 +60,20 @@ export function App() {
   const bar = useRef<HTMLDivElement>(null)
   const scrolled = useRef(0)
   const pasting = useRef(false)
-  const focusField = useRef(false)
+  const focusShown = useRef(false)
 
-  // Whichever of the two is shown continues from where the other was. The
-  // field is focused as soon as Edit shows it.
+  // Whichever of the two is shown continues from where the other was. Edit
+  // and Done editing focus the one they show at once, while the tap that
+  // asked is still being handled, which iOS needs to raise the keyboard.
   useLayoutEffect(() => {
     const shown = showView ? view.current : field.current
     if (shown !== null) {
       shown.scrollTop = scrolled.current
+      if (focusShown.current) {
+        shown.focus({ preventScroll: true })
+      }
     }
-    if (!showView && focusField.current) {
-      focusField.current = false
-      field.current?.focus({ preventScroll: true })
-    }
+    focusShown.current = false
   }, [showView])
 
   function read(span?: Span) {
@@ -100,8 +102,15 @@ export function App() {
 
   function edit() {
     player.stop()
-    focusField.current = true
+    focusShown.current = true
     setEditing(true)
+  }
+
+  function done() {
+    if (editing && hasText) {
+      focusShown.current = true
+      setEditing(false)
+    }
   }
 
   function zoom(direction: 1 | -1) {
@@ -171,11 +180,23 @@ export function App() {
             Reader
           </div>
           <div className="flex items-center gap-1">
-            {/* Kept in its place, first, while the field is shown, so that
-                nothing moves when it appears. */}
-            <HeaderButton label="Edit text" hidden={!showView} onClick={edit}>
-              <Pencil aria-hidden="true" />
-            </HeaderButton>
+            {/* Edit and Done editing share a place, kept while the field is
+                empty, so that nothing moves. */}
+            {showView ? (
+              <HeaderButton key="edit" label="Edit text" onClick={edit}>
+                <Pencil aria-hidden="true" />
+              </HeaderButton>
+            ) : (
+              <HeaderButton
+                key="done"
+                label="Done editing"
+                shortcut="Escape"
+                hidden={!hasText}
+                onClick={done}
+              >
+                <Check aria-hidden="true" />
+              </HeaderButton>
+            )}
             {/* On a phone the bar says the same, and the header has no room. */}
             <div className="max-sm:hidden">
               <EngineStatus state={state} />
@@ -226,6 +247,13 @@ export function App() {
                   setEditing(false)
                 }
               })
+            }}
+            onKeyDown={(event) => {
+              // Here rather than with the other keys: an open tooltip takes
+              // Escape before it reaches the window.
+              if (event.key === "Escape" && !event.nativeEvent.isComposing) {
+                done()
+              }
             }}
             onScroll={keepScroll}
             placeholder="Paste text to read aloud"
@@ -302,7 +330,9 @@ function HeaderButton({
       </TooltipTrigger>
       <TooltipContent side="bottom">
         {label}
-        {shortcut !== undefined && <Kbd>{shortcut}</Kbd>}
+        {shortcut !== undefined && (
+          <Kbd>{shortcut === "Escape" ? "Esc" : shortcut}</Kbd>
+        )}
       </TooltipContent>
     </Tooltip>
   )

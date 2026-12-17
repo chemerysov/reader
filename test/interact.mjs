@@ -1,5 +1,5 @@
-// The text as a document, from the build (pnpm build first): pasting or
-// leaving the field shows it, Edit brings the field back, pointing at a
+// The text as a document, from the build (pnpm build first): pasting,
+// leaving the field, Done editing or Escape shows it, Edit brings the field back, pointing at a
 // sentence lights it up, clicking it reads from there, selecting text reads
 // just that, and zooming keeps the text in place. Nothing it plays is heard.
 //   node test/interact.mjs          ENGINE=webkit or firefox for those
@@ -101,10 +101,21 @@ check(
 )
 await field.fill(text)
 
-// Leaving the field shows the document.
+// Leaving the field shows the document, and so do Done editing and Escape,
+// which also move the focus to it.
 await page.locator("header").click({ position: { x: 300, y: 20 } })
 await view.waitFor()
 check(true, "leaving the field shows the document")
+const viewFocused = () =>
+  view.evaluate((element) => element === document.activeElement)
+await button("Edit text").click()
+await button("Done editing").click()
+await view.waitFor()
+check(true, "Done editing shows the document")
+await button("Edit text").click()
+await field.press("Escape")
+await view.waitFor()
+check(await viewFocused(), "Escape shows the document, focused")
 
 // Pointing at a sentence lights it up.
 const secondPoint = await pointOf(second + 4, second + 10)
