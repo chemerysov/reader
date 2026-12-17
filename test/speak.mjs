@@ -6,7 +6,7 @@
 // profile is kept in node_modules/.cache/, so the model downloads once;
 // FRESH=1 starts from an empty one.
 //   node test/speak.mjs
-import { rm } from "node:fs/promises"
+import { mkdir, rm } from "node:fs/promises"
 
 import { chromium, firefox, webkit } from "playwright"
 
@@ -62,6 +62,68 @@ await page.addInitScript(() => {
   }
 })
 
+// WebKit's screenshots add a style of their own, which the page's policy
+// refuses, so what a screenshot causes is dropped.
+async function snap(options) {
+  const image = await page.screenshot(options)
+  await page.waitForTimeout(100)
+  errors.splice(
+    0,
+    errors.length,
+    ...errors.filter((e) => !/Refused to apply a stylesheet/.test(e))
+  )
+  return image
+}
+
+// Runs `task` with the reading's highlights taken off the page.
+async function withoutHighlights(task) {
+  await page.evaluate(() => {
+    window.highlights = [...CSS.highlights.entries()]
+    CSS.highlights.clear()
+  })
+  try {
+    return await task()
+  } finally {
+    await page.evaluate(() => {
+      for (const [name, highlight] of window.highlights) {
+        CSS.highlights.set(name, highlight)
+      }
+    })
+  }
+}
+
+// How many pixels differ between two screenshots, counted in the page.
+function differingPixels(a, b) {
+  return page.evaluate(
+    async ([first, second]) => {
+      // Runs in the page, so it cannot move out of this function.
+      // oxlint-disable-next-line unicorn/consistent-function-scoping
+      const pixels = async (data) => {
+        const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0))
+        const image = await createImageBitmap(new Blob([bytes]))
+        const canvas = new OffscreenCanvas(image.width, image.height)
+        const drawing = canvas.getContext("2d")
+        drawing.drawImage(image, 0, 0)
+        return drawing.getImageData(0, 0, image.width, image.height).data
+      }
+      const [x, y] = await Promise.all([pixels(first), pixels(second)])
+      let differing = 0
+      for (let i = 0; i < x.length; i += 4) {
+        if (
+          Math.abs(x[i] - y[i]) +
+            Math.abs(x[i + 1] - y[i + 1]) +
+            Math.abs(x[i + 2] - y[i + 2]) >
+          24
+        ) {
+          differing++
+        }
+      }
+      return differing
+    },
+    [a.toString("base64"), b.toString("base64")]
+  )
+}
+
 async function visit() {
   origins.clear()
   await page.goto(base, { waitUntil: "load" })
@@ -100,6 +162,19 @@ if (status.includes("Voice not downloaded")) {
   await context.unrouteAll()
 }
 
+// The text field before a reading, to compare with the view that takes its
+// place. Without the caret, which blinks.
+await page.getByLabel("Text to read aloud").blur()
+const main = page.locator("main")
+const box = await main.boundingBox()
+const textArea = {
+  x: box.x,
+  y: box.y,
+  width: box.width,
+  height: Math.min(200, box.height),
+}
+const field = await snap({ clip: textArea })
+
 const started = Date.now()
 await button(/Read aloud/).click()
 await page.getByText("Part 1 of 3").waitFor({ timeout: 600_000 })
@@ -112,23 +187,95 @@ const clock = () => page.evaluate(() => window.audio.currentTime)
 const paused = await clock()
 await page.waitForTimeout(1500)
 if ((await clock()) !== paused) fail("the audio clock moves while paused")
+
+// The text stays where it was when the view of the reading takes the field's
+// place, compared without the highlights.
+const view = await withoutHighlights(() => snap({ clip: textArea }))
+const moved = await differingPixels(field, view)
+console.log(`pixels that differ between field and view: ${moved}`)
+await mkdir("test/shots", { recursive: true })
+await snap({ path: `test/shots/reading-${engine}.png` })
+if (moved > 0) fail("the text moves when the reading starts")
+
+// The word highlighted goes through the text in order, each a word of it.
+const heard = []
+const watch = setInterval(async () => {
+  const word = await page
+    .evaluate(() => {
+      const range = CSS.highlights.get("reader-word")?.values().next().value
+      return range === undefined
+        ? null
+        : [
+            range.startOffset,
+            range.startContainer.textContent.slice(
+              range.startOffset,
+              range.endOffset
+            ),
+          ]
+    })
+    .catch(() => null)
+  if (word !== null && heard.at(-1)?.[0] !== word[0]) heard.push(word)
+}, 50)
 await button("Resume").click()
-await page.getByText("Part 3 of 3").waitFor({ timeout: 120_000 })
 await page.getByText("Ready", { exact: true }).waitFor({ timeout: 120_000 })
+clearInterval(watch)
 const played = await page.evaluate(() => window.played)
 console.log(
   `paused and resumed, then played to the end: ${played.toFixed(1)} s`
 )
 if (played < 4) fail("too little audio was played")
+console.log(`words highlighted: ${heard.map(([, word]) => word).join(" ")}`)
+const inOrder = heard.every(
+  ([offset, word], i) =>
+    text.slice(offset, offset + word.length) === word &&
+    /^[\w'’]+$/.test(word) &&
+    (i === 0 || offset > heard[i - 1][0])
+)
+if (heard.length < 10 || !inOrder) {
+  fail("the highlighted words do not follow the text")
+}
 console.log(
   `reached during the first visit: ${[...origins].toSorted((a, b) => a.localeCompare(b)).join(", ")}`
 )
+
+// At twice the speed, from the menu, the same text takes half as long.
+await button(/^Speed/).click()
+await page.getByRole("menuitemradio", { name: "2×" }).click()
+await page.evaluate(() => (window.played = 0))
+await button(/Read aloud/).click()
+await page.getByText("Ready", { exact: true }).waitFor({ timeout: 120_000 })
+const twice = await page.evaluate(() => window.played)
+console.log(
+  `at 2×: ${twice.toFixed(1)} s, ${(twice / played).toFixed(2)} of 1×`
+)
+if (Math.abs(twice / played - 0.5) > 0.03) fail("2× does not halve the audio")
+
+// The speed changes at once in the middle of a sentence, from the keyboard.
+await page.evaluate(() => (window.played = 0))
+await button(/Read aloud/).click()
+await page.getByText("Part 1 of 3").waitFor({ timeout: 120_000 })
+await page.waitForTimeout(400)
+await page.keyboard.press(">")
+await page.keyboard.press(">")
+await button("Speed, 3×").waitFor()
+await page.getByText("Ready", { exact: true }).waitFor({ timeout: 120_000 })
+console.log("sped up from 2× to 3× mid-sentence and read to the end")
+
+// The speed chosen is kept for the next visit.
+await page.reload()
+await button("Speed, 3×").waitFor()
+console.log("the speed is kept")
+await page.evaluate(() => localStorage.removeItem("reader-speed"))
+await page.reload()
+await button("Speed, 1×").waitFor()
+await page.getByText(/Heart/).waitFor({ timeout: 120_000 })
+await page.getByLabel("Text to read aloud").fill(text)
 
 // The keyboard starts a reading, and Escape stops it.
 await page.evaluate(() => (window.played = 0))
 await page.getByLabel("Text to read aloud").press("ControlOrMeta+Enter")
 await page.getByText("Part 1 of 3").waitFor({ timeout: 120_000 })
-await page.getByLabel("Text to read aloud").press("Escape")
+await page.keyboard.press("Escape")
 await page.getByText("Ready", { exact: true }).waitFor({ timeout: 10_000 })
 const stopped = await page.evaluate(() => [window.played, window.audio.state])
 console.log(

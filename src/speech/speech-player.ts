@@ -1,4 +1,8 @@
+import type { Chunk } from "./chunks"
 import type { Device, FromWorker, ToWorker } from "./messages"
+import { isSpeed, savedSpeed, saveSpeed } from "./speed"
+import { stretch } from "./stretch"
+import type { WordTiming } from "./timing"
 
 export type PlayerStatus =
   /** Looking for the model in this browser. */
@@ -25,12 +29,37 @@ export type PlayerState = {
   /** Playing, but the next chunk is not generated yet. */
   buffering: boolean
   error: string | null
+  speed: number
 }
+
+/** What is being heard: the chunk, and the word in it once there is one. */
+export type Position = { chunk: Chunk; word: WordTiming | null }
 
 // Chunks generated ahead of the one being spoken. Generation is faster than
 // speech, so a small lead keeps playback continuous without holding the audio
 // of a long text in memory.
 const LOOKAHEAD = 2
+
+// Audio that starts now is started a moment later, so that its first sound is
+// never cut off, as a slow device could do to audio meant to start at once.
+const START_LEAD = 0.05
+
+type Generated = {
+  samples: Float32Array<ArrayBuffer>
+  sampleRate: number
+}
+
+type Scheduled = {
+  index: number
+  source: AudioBufferSourceNode
+  /** When it starts, on the audio clock. */
+  at: number
+  /** Where in the chunk's audio it starts, in seconds. */
+  offset: number
+  /** How long it plays, in seconds of the audio clock. */
+  length: number
+  speed: number
+}
 
 /**
  * Reads text aloud with the speech worker. Holds one reading at a time; every
@@ -49,16 +78,21 @@ export class SpeechPlayer {
     chunkCount: 0,
     buffering: false,
     error: null,
+    speed: savedSpeed(),
   }
   #context: AudioContext | null = null
   #pendingText: string | null = null
   #session = 0
-  #chunks: string[] = []
+  #chunks: Chunk[] = []
+  #words = new Map<number, WordTiming[]>()
+  #audio = new Map<number, Generated>()
+  #scheduled: Scheduled[] = []
+  /** The audio that ended last, which may still be heard. */
+  #ended: Scheduled | null = null
   #requested = 0
   #played = 0
   #generating = false
   #nextStartTime = 0
-  #sources = new Set<AudioBufferSourceNode>()
   #playback = new AbortController()
 
   constructor() {
@@ -157,20 +191,87 @@ export class SpeechPlayer {
     }
   }
 
+  /**
+   * Plays at `speed` from now on, the audio already scheduled included: it is
+   * scheduled again from the point being heard.
+   */
+  setSpeed(speed: number) {
+    if (!isSpeed(speed) || speed === this.#state.speed) {
+      return
+    }
+    saveSpeed(speed)
+    this.#update({ speed })
+    const context = this.#context
+    const current = this.#scheduled[0]
+    if (context === null || current === undefined) {
+      return
+    }
+    const offset =
+      current.offset +
+      Math.max(0, context.currentTime - current.at) * current.speed
+    const indices = this.#scheduled.map((scheduled) => scheduled.index)
+    this.#unschedule()
+    for (const [i, index] of indices.entries()) {
+      this.#schedule(index, i === 0 ? offset : 0)
+    }
+  }
+
+  /** What is being heard now, while a reading plays or is paused. */
+  position(): Position | null {
+    const context = this.#context
+    const { status } = this.#state
+    if (context === null || (status !== "playing" && status !== "paused")) {
+      return null
+    }
+    // The audio clock runs ahead of the speaker by the time audio takes to
+    // get out, which can be a fifth of a second with wireless headphones.
+    const heard =
+      context.currentTime -
+      (context.outputLatency || 0) -
+      (context.baseLatency || 0)
+    const playing = [this.#ended, ...this.#scheduled].find(
+      (scheduled) =>
+        scheduled !== null && heard < scheduled.at + scheduled.length
+    )
+    if (playing === undefined || playing === null) {
+      // Between chunks, the one coming next.
+      const chunk = this.#chunks[this.#played]
+      return chunk === undefined ? null : { chunk, word: null }
+    }
+    const chunk = this.#chunks[playing.index]
+    if (chunk === undefined) {
+      return null
+    }
+    const time =
+      playing.offset + Math.max(0, heard - playing.at) * playing.speed
+    // The word last begun, which stays through the pause after it.
+    const words = this.#words.get(playing.index) ?? []
+    const word = words.findLast((each) => each.from <= time) ?? null
+    return { chunk, word }
+  }
+
   #reset() {
     this.#session++
+    this.#unschedule()
+    this.#ended = null
+    this.#chunks = []
+    this.#words.clear()
+    this.#audio.clear()
+    this.#requested = 0
+    this.#played = 0
+    this.#generating = false
+  }
+
+  /** Stops the scheduled audio without counting it as finished. */
+  #unschedule() {
     // Removes the ended listeners first, so that stopping the sources does not
     // count as them finishing.
     this.#playback.abort()
     this.#playback = new AbortController()
-    for (const source of this.#sources) {
-      source.stop()
+    for (const scheduled of this.#scheduled) {
+      scheduled.source.stop()
     }
-    this.#sources.clear()
-    this.#chunks = []
-    this.#requested = 0
-    this.#played = 0
-    this.#generating = false
+    this.#scheduled = []
     this.#nextStartTime = 0
   }
 
@@ -245,7 +346,12 @@ export class SpeechPlayer {
         return
       case "audio":
         this.#generating = false
-        this.#schedule(message.samples, message.sampleRate)
+        this.#words.set(message.index, message.words)
+        this.#audio.set(message.index, {
+          samples: message.samples,
+          sampleRate: message.sampleRate,
+        })
+        this.#schedule(message.index, 0)
         this.#fill()
         return
       case "failed":
@@ -269,29 +375,54 @@ export class SpeechPlayer {
       type: "generate",
       requestId: this.#session,
       index,
-      text: this.#chunks[index] ?? "",
+      text: this.#chunks[index]?.text ?? "",
     })
   }
 
-  #schedule(samples: Float32Array<ArrayBuffer>, sampleRate: number) {
+  /** Schedules a chunk's audio from `offset` seconds into it, at the speed. */
+  #schedule(index: number, offset: number) {
     const context = this.#context
-    if (context === null) {
+    const audio = this.#audio.get(index)
+    if (context === null || audio === undefined) {
       return
     }
-    const buffer = context.createBuffer(1, samples.length, sampleRate)
+    const from = Math.min(
+      audio.samples.length,
+      Math.round(offset * audio.sampleRate)
+    )
+    const samples = stretch(
+      audio.samples.subarray(from),
+      this.#state.speed,
+      audio.sampleRate
+    )
+    if (samples.length === 0) {
+      // Rescheduled at its very end: nothing is left to play.
+      queueMicrotask(() => this.#chunkEnded(index))
+      return
+    }
+    const buffer = context.createBuffer(1, samples.length, audio.sampleRate)
     buffer.copyToChannel(samples, 0)
     const source = context.createBufferSource()
     source.buffer = buffer
     source.connect(context.destination)
-    const startTime = Math.max(context.currentTime, this.#nextStartTime)
-    source.start(startTime)
-    this.#nextStartTime = startTime + buffer.duration
-    this.#sources.add(source)
+    const at = Math.max(context.currentTime + START_LEAD, this.#nextStartTime)
+    source.start(at)
+    this.#nextStartTime = at + buffer.duration
+    const scheduled: Scheduled = {
+      index,
+      source,
+      at,
+      offset,
+      length: buffer.duration,
+      speed: this.#state.speed,
+    }
+    this.#scheduled.push(scheduled)
     source.addEventListener(
       "ended",
       () => {
-        this.#sources.delete(source)
-        this.#chunkEnded()
+        this.#scheduled = this.#scheduled.filter((each) => each !== scheduled)
+        this.#ended = scheduled
+        this.#chunkEnded(index)
       },
       { signal: this.#playback.signal }
     )
@@ -300,7 +431,9 @@ export class SpeechPlayer {
     }
   }
 
-  #chunkEnded() {
+  #chunkEnded(index: number) {
+    // Its audio is not needed again.
+    this.#audio.delete(index)
     this.#played++
     if (this.#played >= this.#chunks.length) {
       this.stop()
@@ -308,7 +441,7 @@ export class SpeechPlayer {
     }
     this.#update({
       chunkIndex: this.#played,
-      buffering: this.#sources.size === 0,
+      buffering: this.#scheduled.length === 0,
     })
     this.#fill()
   }

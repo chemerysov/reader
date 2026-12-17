@@ -92,3 +92,13 @@
     @apply bg-background text-foreground;
   }
 }
+
+/* The sentence being read, and the word in it (src/components/reading-view.tsx). */
+::highlight(reader-sentence) {
+  background-color: color-mix(in oklab, var(--primary) 10%, transparent);
+}
+
+::highlight(reader-word) {
+  background-color: color-mix(in oklab, var(--primary) 28%, transparent);
+  color: var(--foreground);
+}

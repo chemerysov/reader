@@ -39,3 +39,19 @@ function breakIndex(text: string, maxLength: number): number {
   }
   return maxLength
 }
+
+export type Chunk = { text: string; start: number }
+
+/**
+ * Where each chunk is in the text it was split from. Chunks are pieces of
+ * the text in order, trimmed, so each is found after the one before.
+ */
+export function locateChunks(text: string, chunks: string[]): Chunk[] {
+  let from = 0
+  return chunks.map((chunk) => {
+    const found = text.indexOf(chunk, from)
+    const start = found === -1 ? from : found
+    from = start + chunk.length
+    return { text: chunk, start }
+  })
+}

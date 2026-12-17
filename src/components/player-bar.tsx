@@ -1,5 +1,7 @@
+import { cn } from "cn"
 import { Pause, Play, Square } from "lucide-react"
 
+import { SpeedMenu } from "@/components/speed-menu"
 import { Button } from "@/components/ui/button"
 import { Kbd, KbdGroup } from "@/components/ui/kbd"
 import {
@@ -16,6 +18,7 @@ type PlayerBarProps = {
   hasText: boolean
   onToggle: () => void
   onStop: () => void
+  onSpeed: (speed: number) => void
 }
 
 export function PlayerBar({
@@ -23,6 +26,7 @@ export function PlayerBar({
   hasText,
   onToggle,
   onStop,
+  onSpeed,
 }: PlayerBarProps) {
   const reading = state.status === "playing" || state.status === "paused"
   const active = reading || state.pending
@@ -41,9 +45,15 @@ export function PlayerBar({
         ? { label: "Resume", Icon: Play }
         : { label: "Read aloud", Icon: Play }
 
+  const status = describe(state, hasText)
+  const failed =
+    state.error !== null &&
+    (state.status === "ready" || state.status === "error")
+
   return (
     <div className="pointer-events-none absolute inset-x-0 bottom-6 flex justify-center px-4">
-      <div className="pointer-events-auto flex items-center gap-1 rounded-xl border bg-popover/90 p-1.5 shadow-lg shadow-black/5 backdrop-blur-md dark:shadow-black/40">
+      {/* On a phone the status takes a line of its own under the buttons. */}
+      <div className="pointer-events-auto flex items-center gap-1 rounded-xl border bg-popover/90 p-1.5 shadow-lg shadow-black/5 backdrop-blur-md max-sm:grid max-sm:grid-cols-[repeat(3,auto)] max-sm:justify-items-center dark:shadow-black/40">
         <Button
           onClick={onToggle}
           disabled={!canToggle}
@@ -83,16 +93,18 @@ export function PlayerBar({
             Stop <Kbd>Esc</Kbd>
           </TooltipContent>
         </Tooltip>
-        <div aria-hidden="true" className="mx-1 h-4 w-px bg-border" />
+        <SpeedMenu speed={state.speed} onChange={onSpeed} />
+        <div
+          aria-hidden="true"
+          className="mx-1 h-4 w-px bg-border max-sm:hidden"
+        />
         <p
-          className={
-            state.error !== null &&
-            (state.status === "ready" || state.status === "error")
-              ? "w-40 px-1 text-xs text-destructive"
-              : "w-40 px-1 text-xs text-muted-foreground tabular-nums"
-          }
+          className={cn(
+            "w-40 px-1 text-xs max-sm:col-span-3 max-sm:w-auto max-sm:pb-0.5",
+            failed ? "text-destructive" : "text-muted-foreground tabular-nums"
+          )}
         >
-          {describe(state, hasText)}
+          {status}
         </p>
       </div>
     </div>

@@ -1,7 +1,11 @@
 import type { Device } from "./messages"
 
-export const MODEL_ID = "onnx-community/Kokoro-82M-v1.0-ONNX"
+// The export that also gives each token's duration, from which the page
+// knows when each word is spoken.
+export const MODEL_ID = "onnx-community/Kokoro-82M-v1.0-ONNX-timestamped"
 export const VOICE = "af_heart"
+// Where kokoro-js fetches the voice from, whatever the model.
+export const VOICE_URL = `https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main/voices/${VOICE}.bin`
 
 // Quantised weights are smaller and faster on the processor, but lose quality
 // on the graphics card.

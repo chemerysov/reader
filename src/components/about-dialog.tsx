@@ -51,9 +51,9 @@ export function AboutDialog({ device }: { device: Device | null }) {
             The first reading downloads the model from Hugging Face, {size}.
             Like any download, it gives Hugging Face your IP address, which its{" "}
             <Link href="https://huggingface.co/privacy">privacy policy</Link>{" "}
-            covers. The model is then kept in this browser, so later visits make
-            no request to Hugging Face. Clearing this site&rsquo;s data removes
-            it.
+            covers. The model is then kept in this browser, as is the speed you
+            choose, so later visits make no request to Hugging Face. Clearing
+            this site&rsquo;s data removes both.
           </p>
           <p>
             Reader sets no cookies and runs no analytics, and its server keeps

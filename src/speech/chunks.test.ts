@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { splitLongSentence } from "./chunks"
+import { locateChunks, splitLongSentence } from "./chunks"
 
 const words = (text: string) => text.split(/\s+/).filter(Boolean)
 
@@ -56,5 +56,19 @@ describe("splitLongSentence", () => {
       expect(chunk.length).toBeLessThanOrEqual(80)
     }
     expect(words(chunks.join(" "))).toEqual(words(sentence))
+  })
+})
+
+describe("locateChunks", () => {
+  it("finds each chunk after the one before", () => {
+    const text = "  One. Two, again.\n\nOne. Last"
+    expect(locateChunks(text, ["One.", "Two, again.", "One.", "Last"])).toEqual(
+      [
+        { text: "One.", start: 2 },
+        { text: "Two, again.", start: 7 },
+        { text: "One.", start: 20 },
+        { text: "Last", start: 25 },
+      ]
+    )
   })
 })
