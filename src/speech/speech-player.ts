@@ -133,8 +133,9 @@ export class SpeechPlayer {
    */
   read(text: string, span?: Span) {
     switch (this.#state.status) {
+      // Asked for while the worker still looks for the model in this browser,
+      // the reading waits for it like one asked for while it loads.
       case "starting":
-        return
       case "idle":
       case "error":
       case "loading":
@@ -311,7 +312,12 @@ export class SpeechPlayer {
   #handle(message: FromWorker) {
     switch (message.type) {
       case "idle":
-        this.#update({ status: "idle", device: message.device })
+        // A reading asked for meanwhile has already started the loading.
+        this.#update(
+          this.#pending === null
+            ? { status: "idle", device: message.device }
+            : { device: message.device }
+        )
         return
       case "loading":
         this.#update({

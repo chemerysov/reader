@@ -4,9 +4,12 @@ import {
   type CSSProperties,
   type MouseEvent,
   type PointerEvent,
+  type Ref,
   type RefObject,
   type UIEvent,
   useEffect,
+  useEffectEvent,
+  useImperativeHandle,
   useLayoutEffect,
   useRef,
   useState,
@@ -30,8 +33,14 @@ type TextViewProps = {
   player: SpeechPlayer
   /** Shown in place of the text field. */
   shown: boolean
-  /** A reading plays or is paused, and is followed. */
+  /** A reading plays or is paused. */
   reading: boolean
+  /** The view keeps what is being read in sight. */
+  following: boolean
+  /** The reader scrolled by hand during a reading. */
+  onScrollAway: () => void
+  /** Brings what is being read into sight, for Follow reading. */
+  handle: Ref<TextViewHandle>
   className: string
   ref: RefObject<HTMLDivElement | null>
   /** The player bar, which a touch screen's Read selection sits above. */
@@ -41,8 +50,36 @@ type TextViewProps = {
   onRead: (span: Span) => void
 }
 
-// How long after the reader scrolls the view stops following the reading.
-const HANDS_OFF_MS = 4000
+export type TextViewHandle = { showReading: () => void }
+
+// Keys that scroll the view when it has the focus.
+const SCROLL_KEYS = new Set([
+  "ArrowUp",
+  "ArrowDown",
+  "PageUp",
+  "PageDown",
+  "Home",
+  "End",
+  " ",
+])
+
+/**
+ * Brings what is being read into the upper part of the view, clear of the
+ * bar at the bottom, when it is outside it.
+ */
+function bringIntoView(view: HTMLElement, target: Range) {
+  const box = view.getBoundingClientRect()
+  const rect = target.getBoundingClientRect()
+  if (rect.top >= box.top + 48 && rect.bottom <= box.bottom - 144) {
+    return
+  }
+  view.scrollBy({
+    top: rect.top - box.top - box.height / 3,
+    behavior: matchMedia("(prefers-reduced-motion: reduce)").matches
+      ? "instant"
+      : "smooth",
+  })
+}
 
 /**
  * Paints the whole view again. Safari repaints only the text of a highlight
@@ -89,6 +126,9 @@ export function TextView({
   player,
   shown,
   reading,
+  following,
+  onScrollAway,
+  handle,
   className,
   ref,
   bar,
@@ -103,6 +143,22 @@ export function TextView({
   const hadSelection = useRef(false)
   const touched = useRef(false)
   const spoken = textDocument?.spoken ?? ""
+
+  // What is being read, kept for Follow reading.
+  const latest = useRef<Range | null>(null)
+  useImperativeHandle(
+    handle,
+    () => ({
+      showReading() {
+        if (ref.current !== null && latest.current !== null) {
+          bringIntoView(ref.current, latest.current)
+        }
+      },
+    }),
+    [ref]
+  )
+  const isFollowing = useEffectEvent(() => following)
+  const scrolledAway = useEffectEvent(() => onScrollAway())
 
   // Where each run of read text is on the page, found again when it changes.
   const runs = useRef<Run[]>([])
@@ -126,31 +182,23 @@ export function TextView({
     CSS.highlights.set("reader-sentence", sentence)
     CSS.highlights.set("reader-word", word)
 
-    let scrolledAt = -Infinity
-    const handsOn = () => {
-      scrolledAt = performance.now()
-    }
-    view.addEventListener("wheel", handsOn, { passive: true })
-    view.addEventListener("touchmove", handsOn, { passive: true })
-    view.addEventListener("keydown", handsOn)
-    const reduced = matchMedia("(prefers-reduced-motion: reduce)")
-
-    // Brings what is being read into the upper part of the view, clear of
-    // the bar at the bottom, when it is outside it.
-    const follow = (target: Range) => {
-      if (performance.now() - scrolledAt < HANDS_OFF_MS) {
-        return
+    // Scrolling by hand stops the view following the reading, until Follow
+    // reading or the next reading; the view's own scrolling does not.
+    const away = () => scrolledAway()
+    const awayByKey = (event: KeyboardEvent) => {
+      if (SCROLL_KEYS.has(event.key)) {
+        scrolledAway()
       }
-      const box = view.getBoundingClientRect()
-      const rect = target.getBoundingClientRect()
-      if (rect.top >= box.top + 48 && rect.bottom <= box.bottom - 144) {
-        return
-      }
-      view.scrollBy({
-        top: rect.top - box.top - box.height / 3,
-        behavior: reduced.matches ? "instant" : "smooth",
-      })
     }
+    const awayByScrollbar = (event: globalThis.PointerEvent) => {
+      if (event.target === view && event.offsetX > view.clientWidth) {
+        scrolledAway()
+      }
+    }
+    view.addEventListener("wheel", away, { passive: true })
+    view.addEventListener("touchmove", away, { passive: true })
+    view.addEventListener("keydown", awayByKey)
+    view.addEventListener("pointerdown", awayByScrollbar)
 
     let shownKey = ""
     let frame = 0
@@ -185,8 +233,9 @@ export function TextView({
           word.add(current)
         }
         const followed = current ?? heard
-        if (followed !== null) {
-          follow(followed)
+        latest.current = followed
+        if (followed !== null && isFollowing()) {
+          bringIntoView(view, followed)
         }
       }
       frame = requestAnimationFrame(tick)
@@ -195,9 +244,11 @@ export function TextView({
 
     return () => {
       cancelAnimationFrame(frame)
-      view.removeEventListener("wheel", handsOn)
-      view.removeEventListener("touchmove", handsOn)
-      view.removeEventListener("keydown", handsOn)
+      latest.current = null
+      view.removeEventListener("wheel", away)
+      view.removeEventListener("touchmove", away)
+      view.removeEventListener("keydown", awayByKey)
+      view.removeEventListener("pointerdown", awayByScrollbar)
       sentence.clear()
       word.clear()
       CSS.highlights.delete("reader-sentence")

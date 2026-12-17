@@ -1,5 +1,5 @@
 import { cn } from "cn"
-import { Pause, Play, Square } from "lucide-react"
+import { LocateFixed, Pause, Play, Square } from "lucide-react"
 import type { RefObject } from "react"
 
 import { SpeedMenu } from "@/components/speed-menu"
@@ -15,21 +15,27 @@ import { DOWNLOAD_MB } from "@/speech/model"
 import type { PlayerState } from "@/speech/speech-player"
 
 type PlayerBarProps = {
+  /** The bar and what floats above it. */
   ref: RefObject<HTMLDivElement | null>
   state: PlayerState
   hasText: boolean
+  /** The view keeps what is being read in sight. */
+  following: boolean
   onToggle: () => void
   onStop: () => void
   onSpeed: (speed: number) => void
+  onFollow: () => void
 }
 
 export function PlayerBar({
   ref,
   state,
   hasText,
+  following,
   onToggle,
   onStop,
   onSpeed,
+  onFollow,
 }: PlayerBarProps) {
   const reading = state.status === "playing" || state.status === "paused"
   const active = reading || state.pending
@@ -54,12 +60,23 @@ export function PlayerBar({
     (state.status === "ready" || state.status === "error")
 
   return (
-    <div className="pointer-events-none absolute inset-x-0 bottom-6 flex justify-center px-4">
+    <div
+      ref={ref}
+      className="pointer-events-none absolute inset-x-0 bottom-6 flex flex-col items-center gap-2 px-4"
+    >
+      {/* Once the reader has scrolled away from the reading. */}
+      {reading && !following && (
+        <Button
+          variant="outline"
+          onClick={onFollow}
+          className="pointer-events-auto h-8 animate-in gap-1.5 rounded-xl bg-popover/90 px-3 shadow-lg shadow-black/5 backdrop-blur-md duration-200 fade-in-0 slide-in-from-bottom-1 motion-reduce:animate-none dark:bg-popover/90 dark:shadow-black/40"
+        >
+          <LocateFixed aria-hidden="true" />
+          Follow reading
+        </Button>
+      )}
       {/* On a phone the status takes a line of its own under the buttons. */}
-      <div
-        ref={ref}
-        className="pointer-events-auto flex items-center gap-1 rounded-xl border bg-popover/90 p-1.5 shadow-lg shadow-black/5 backdrop-blur-md max-sm:grid max-sm:grid-cols-[repeat(3,auto)] max-sm:justify-items-center dark:shadow-black/40"
-      >
+      <div className="pointer-events-auto flex items-center gap-1 rounded-xl border bg-popover/90 p-1.5 shadow-lg shadow-black/5 backdrop-blur-md max-sm:grid max-sm:grid-cols-[repeat(3,auto)] max-sm:justify-items-center dark:shadow-black/40">
         <Button
           onClick={onToggle}
           disabled={!canToggle}

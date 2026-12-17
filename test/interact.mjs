@@ -90,15 +90,21 @@ const pointAtWord = (word, share = 0.5) =>
     },
     [word, share]
   )
-// The words highlighted one after another until the reading ends.
-async function wordsRead() {
+// The words and the sentences highlighted one after another until the
+// reading ends. A short word can pass between two looks; a sentence cannot.
+async function heard() {
   const words = []
+  const sentences = []
   while (!(await page.getByText("Ready", { exact: true }).isVisible())) {
     const word = await highlighted("reader-word")
     if (word !== null && words.at(-1) !== word) words.push(word)
+    const sentence = await highlighted("reader-sentence")
+    if (sentence !== null && sentences.at(-1) !== sentence) {
+      sentences.push(sentence)
+    }
     await page.waitForTimeout(40)
   }
-  return words
+  return { words, sentences }
 }
 const second = text.indexOf("The second")
 const third = text.indexOf("The third")
@@ -194,7 +200,7 @@ await button("Read selection").waitFor()
 check(true, "a selection offers Read selection")
 await button("Read selection").click()
 await page.getByText("Part 1 of 2").waitFor({ timeout: 60_000 })
-const words = await wordsRead()
+const { words } = await heard()
 console.log(`    words read: ${words.join(" ")}`)
 check(
   words[0] === "first" && words.at(-1) === "second",
@@ -335,14 +341,13 @@ check(
   (await highlighted("reader-sentence")) === "The second item",
   "clicking a list item reads from it, as a sentence of its own"
 )
-const itemWords = await wordsRead()
-console.log(`    words read: ${itemWords.join(" ")}`)
+const fromItem = await heard()
+console.log(`    words read: ${fromItem.words.join(" ")}`)
+// A row's range spans its cells, whose text runs together.
 check(
-  itemWords[0] === "The" &&
-    itemWords.includes("Name") &&
-    itemWords.includes("Ada") &&
-    !itemWords.some((word) => /[|#*]/.test(word)),
-  "the table after it is read row by row, with no marks"
+  fromItem.sentences.join(" / ") === "The second item / NameAge / Ada36" &&
+    !fromItem.words.some((word) => /[|#*]/.test(word)),
+  `the table after it is read row by row, with no marks (${fromItem.sentences.join(" / ")})`
 )
 
 const selectFrom = await pointAtWord("paragraph", 0.27)
@@ -352,7 +357,7 @@ await page.mouse.down()
 await page.mouse.move(selectTo.x, selectTo.y, { steps: 8 })
 await page.mouse.up()
 await button("Read selection").click()
-const selectedWords = await wordsRead()
+const { words: selectedWords } = await heard()
 console.log(`    words read: ${selectedWords.join(" ")}`)
 check(
   selectedWords.join(" ") === "paragraph with bold words",
@@ -364,6 +369,62 @@ check(
   (await field.inputValue()) === markdown,
   "Edit shows the Markdown as it was written"
 )
+
+// The view keeps the reading in sight by itself. Scrolling by hand stops
+// that and offers Follow reading, which brings the reading back.
+await page.reload()
+const lines = Array.from(
+  { length: 60 },
+  (_, index) => `Line ${index + 1} is a short sentence.`
+).join("\n")
+await field.focus()
+await field.dispatchEvent("paste")
+await field.fill(lines)
+await view.waitFor()
+const scrollTop = () => view.evaluate((element) => element.scrollTop)
+const reached = (line) =>
+  page.waitForFunction(
+    (wanted) =>
+      CSS.highlights
+        .get("reader-sentence")
+        ?.values()
+        .next()
+        .value?.cloneContents().textContent === wanted,
+    `Line ${line} is a short sentence.`,
+    { timeout: 60_000 }
+  )
+const start = await pointAtWord("Line 18 is", 0.3)
+await page.mouse.click(start.x, start.y)
+await reached(22)
+await page.waitForTimeout(800)
+check((await scrollTop()) > 0, "the view follows the reading by itself")
+await page.mouse.move(640, 400)
+await page.mouse.wheel(0, 700)
+await page.waitForTimeout(600)
+const scrolledTo = await scrollTop()
+await button("Follow reading").waitFor({ timeout: 5000 })
+await reached(24)
+check(
+  Math.abs((await scrollTop()) - scrolledTo) < 2,
+  "scrolling by hand stops the following, and offers Follow reading"
+)
+await mkdir("test/shots", { recursive: true })
+await page.screenshot({ path: `test/shots/follow-${engine}.png` })
+await button("Follow reading").click()
+await page.waitForTimeout(1000)
+const inSight = await page.evaluate(() => {
+  const range = CSS.highlights.get("reader-sentence")?.values().next().value
+  const box = document
+    .querySelector('[aria-label="Text"]')
+    .getBoundingClientRect()
+  const rect = range?.getBoundingClientRect()
+  return rect !== undefined && rect.top >= box.top && rect.bottom <= box.bottom
+})
+check(
+  inSight && (await button("Follow reading").count()) === 0,
+  "Follow reading brings the reading back into sight"
+)
+await page.keyboard.press("Escape")
 
 if (errors.length > 0) fail(`errors: ${errors.join(" | ")}`)
 await context.close()

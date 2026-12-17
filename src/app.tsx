@@ -13,7 +13,7 @@ import { AboutDialog } from "@/components/about-dialog"
 import { EngineStatus } from "@/components/engine-status"
 import { Logo } from "@/components/logo"
 import { PlayerBar } from "@/components/player-bar"
-import { TextView } from "@/components/text-view"
+import { TextView, type TextViewHandle } from "@/components/text-view"
 import { Button } from "@/components/ui/button"
 import { Kbd } from "@/components/ui/kbd"
 import {
@@ -61,6 +61,10 @@ export function App() {
   const field = useRef<HTMLTextAreaElement>(null)
   const view = useRef<HTMLDivElement>(null)
   const bar = useRef<HTMLDivElement>(null)
+  const textView = useRef<TextViewHandle>(null)
+  // The view keeps what is being read in sight until the reader scrolls by
+  // hand, and again from Follow reading or the next reading.
+  const [following, setFollowing] = useState(true)
   const scrolled = useRef({ top: 0, share: 0 })
   const pasting = useRef(false)
   const focusShown = useRef(false)
@@ -88,7 +92,13 @@ export function App() {
 
   function read(span?: Span) {
     setEditing(false)
+    setFollowing(true)
     player.read(toDocument(text).spoken, span)
+  }
+
+  function follow() {
+    setFollowing(true)
+    textView.current?.showReading()
   }
 
   function toggle() {
@@ -281,7 +291,10 @@ export function App() {
           />
           <TextView
             ref={view}
+            handle={textView}
             bar={bar}
+            following={following}
+            onScrollAway={() => setFollowing(false)}
             shown={showView}
             reading={reading}
             textDocument={textDocument}
@@ -296,6 +309,8 @@ export function App() {
           <PlayerBar
             ref={bar}
             state={state}
+            following={following}
+            onFollow={follow}
             hasText={hasText}
             onToggle={toggle}
             onStop={() => player.stop()}
