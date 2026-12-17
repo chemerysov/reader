@@ -1,0 +1,70 @@
+// Renders the pictures in public/ that come from others: favicon.ico (32 px)
+// and apple-touch-icon.png (180 px, square, since iOS rounds it) from
+// favicon.svg, and og-image.png, the picture links show, from the built page
+// at 1200 × 630 with some text in it. Run after `pnpm build`, then build again
+// so they are in dist/; run it again when the icon or the page's look changes.
+import { readFile, writeFile } from "node:fs/promises"
+
+import { chromium } from "playwright"
+
+import { muted, muteWebAudio } from "../test/silence.mjs"
+import { serve } from "./serve.mjs"
+
+const svg = await readFile("public/favicon.svg", "utf8")
+const browser = await chromium.launch(muted.chromium)
+
+async function render(markup, size, options = {}) {
+  const page = await browser.newPage({
+    viewport: { width: size, height: size },
+    deviceScaleFactor: 1,
+  })
+  await page.setContent(
+    `<style>html,body{margin:0}svg{display:block;width:${size}px;height:${size}px}</style>${markup}`
+  )
+  const png = await page.screenshot({ ...options })
+  await page.close()
+  return png
+}
+
+// An .ico file holding one PNG.
+const png32 = await render(svg, 32, { omitBackground: true })
+const header = Buffer.alloc(22)
+header.writeUInt16LE(1, 2)
+header.writeUInt16LE(1, 4)
+header.writeUInt8(32, 6)
+header.writeUInt8(32, 7)
+header.writeUInt16LE(1, 10)
+header.writeUInt16LE(32, 12)
+header.writeUInt32LE(png32.length, 14)
+header.writeUInt32LE(22, 18)
+await writeFile("public/favicon.ico", Buffer.concat([header, png32]))
+
+await writeFile(
+  "public/apple-touch-icon.png",
+  await render(svg.replace(' rx="6"', ""), 180)
+)
+
+const site = await serve()
+const page = await browser.newPage({
+  viewport: { width: 1200, height: 630 },
+  deviceScaleFactor: 1,
+  reducedMotion: "reduce",
+})
+await page.addInitScript(muteWebAudio)
+await page.goto(site.url, { waitUntil: "load" })
+await page.getByText(/Voice not downloaded|Loading voice|Heart/).waitFor()
+await page
+  .getByLabel("Text to read aloud")
+  .fill(
+    "Paste an article, a chapter or a note, and Reader reads it aloud with an AI voice that runs in your browser. The text never leaves your device."
+  )
+await page.getByLabel("Text to read aloud").blur()
+await page.evaluate(() => document.fonts.ready)
+await page.waitForTimeout(300)
+await page.screenshot({ path: "public/og-image.png" })
+site.close()
+
+await browser.close()
+console.log(
+  "public/favicon.ico, public/apple-touch-icon.png, public/og-image.png"
+)
