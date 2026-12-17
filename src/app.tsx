@@ -22,6 +22,7 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from "@/components/ui/tooltip"
+import { toDocument } from "@/lib/document"
 import { hasModifier } from "@/lib/keyboard"
 import type { Span } from "@/lib/segments"
 import { textSizes, zoomed } from "@/lib/text-size"
@@ -54,21 +55,30 @@ export function App() {
   const { state, player } = useSpeechPlayer()
   const hasText = text.trim() !== ""
   const showView = !editing && hasText
+  // Built only while it is shown, so that typing in a long text parses nothing.
+  const textDocument = showView ? toDocument(text) : null
   const reading = state.status === "playing" || state.status === "paused"
   const field = useRef<HTMLTextAreaElement>(null)
   const view = useRef<HTMLDivElement>(null)
   const bar = useRef<HTMLDivElement>(null)
-  const scrolled = useRef(0)
+  const scrolled = useRef({ top: 0, share: 0 })
   const pasting = useRef(false)
   const focusShown = useRef(false)
 
-  // Whichever of the two is shown continues from where the other was. Edit
-  // and Done editing focus the one they show at once, while the tap that
-  // asked is still being handled, which iOS needs to raise the keyboard.
+  // Whichever of the two is shown continues from where the other was: at the
+  // same place for plain text, which looks the same in both, and the same
+  // share of the way down for Markdown, which is rendered in one. Edit and
+  // Done editing focus the one they show at once, while the tap that asked is
+  // still being handled, which iOS needs to raise the keyboard.
+  const restoreScroll = useEffectEvent((shown: HTMLElement) => {
+    shown.scrollTop = toDocument(text).markdown
+      ? scrolled.current.share * (shown.scrollHeight - shown.clientHeight)
+      : scrolled.current.top
+  })
   useLayoutEffect(() => {
     const shown = showView ? view.current : field.current
     if (shown !== null) {
-      shown.scrollTop = scrolled.current
+      restoreScroll(shown)
       if (focusShown.current) {
         shown.focus({ preventScroll: true })
       }
@@ -78,7 +88,7 @@ export function App() {
 
   function read(span?: Span) {
     setEditing(false)
-    player.read(text, span)
+    player.read(toDocument(text).spoken, span)
   }
 
   function toggle() {
@@ -167,8 +177,12 @@ export function App() {
     return () => window.removeEventListener("keydown", onKeyDown)
   }, [])
 
-  const keepScroll = (event: { currentTarget: HTMLElement }) => {
-    scrolled.current = event.currentTarget.scrollTop
+  const keepScroll = ({ currentTarget }: { currentTarget: HTMLElement }) => {
+    const room = currentTarget.scrollHeight - currentTarget.clientHeight
+    scrolled.current = {
+      top: currentTarget.scrollTop,
+      share: room > 0 ? currentTarget.scrollTop / room : 0,
+    }
   }
 
   return (
@@ -270,13 +284,13 @@ export function App() {
             bar={bar}
             shown={showView}
             reading={reading}
-            text={text}
+            textDocument={textDocument}
             player={player}
             onScroll={keepScroll}
             onRead={read}
             className={cn(
               TEXT,
-              "cursor-pointer overflow-y-auto wrap-break-word whitespace-pre-wrap"
+              "cursor-pointer overflow-y-auto wrap-break-word"
             )}
           />
           <PlayerBar

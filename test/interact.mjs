@@ -1,7 +1,8 @@
 // The text as a document, from the build (pnpm build first): pasting,
-// leaving the field, Done editing or Escape shows it, Edit brings the field back, pointing at a
-// sentence lights it up, clicking it reads from there, selecting text reads
-// just that, and zooming keeps the text in place. Nothing it plays is heard.
+// leaving the field, Done editing or Escape shows it, Edit brings the field
+// back, pointing at a sentence lights it up, clicking it reads from there,
+// selecting text reads just that, zooming keeps the text in place, and
+// Markdown is rendered and read as shown. Nothing it plays is heard.
 //   node test/interact.mjs          ENGINE=webkit or firefox for those
 import { mkdir, writeFile } from "node:fs/promises"
 
@@ -44,13 +45,14 @@ const field = page.getByLabel("Text to read aloud")
 const view = page.getByLabel("Text", { exact: true })
 const button = (name) => page.getByRole("button", { name })
 
-// The middle of a stretch of the view's text, on the screen.
+// The middle of a stretch of plain text in the view, on the screen.
 const pointOf = (start, end) =>
   view.evaluate(
     (element, [from, to]) => {
+      const node = element.querySelector("[data-at]").firstChild
       const range = new Range()
-      range.setStart(element.firstChild, from)
-      range.setEnd(element.firstChild, to)
+      range.setStart(node, from)
+      range.setEnd(node, to)
       const rect = range.getClientRects()[0]
       return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }
     },
@@ -59,13 +61,45 @@ const pointOf = (start, end) =>
 const highlighted = (highlight) =>
   page.evaluate((name) => {
     const range = CSS.highlights.get(name)?.values().next().value
-    return range === undefined
-      ? null
-      : range.startContainer.textContent.slice(
-          range.startOffset,
-          range.endOffset
-        )
+    return range === undefined ? null : range.cloneContents().textContent
   }, highlight)
+// A point on a word in the view, wherever the page has put it: by default
+// its middle, or a share of the way in. Chromium starts no drag selection
+// from a press exactly halfway across a letter, so drags start elsewhere.
+const pointAtWord = (word, share = 0.5) =>
+  view.evaluate(
+    (element, [wanted, along]) => {
+      const walker = element.ownerDocument.createTreeWalker(
+        element,
+        NodeFilter.SHOW_TEXT
+      )
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        const at = node.data.indexOf(wanted)
+        if (at !== -1) {
+          const range = new Range()
+          range.setStart(node, at)
+          range.setEnd(node, at + wanted.length)
+          const rect = range.getClientRects()[0]
+          return {
+            x: rect.left + rect.width * along,
+            y: rect.top + rect.height / 2,
+          }
+        }
+      }
+      throw new Error(`"${wanted}" is not in the view`)
+    },
+    [word, share]
+  )
+// The words highlighted one after another until the reading ends.
+async function wordsRead() {
+  const words = []
+  while (!(await page.getByText("Ready", { exact: true }).isVisible())) {
+    const word = await highlighted("reader-word")
+    if (word !== null && words.at(-1) !== word) words.push(word)
+    await page.waitForTimeout(40)
+  }
+  return words
+}
 const second = text.indexOf("The second")
 const third = text.indexOf("The third")
 
@@ -160,12 +194,7 @@ await button("Read selection").waitFor()
 check(true, "a selection offers Read selection")
 await button("Read selection").click()
 await page.getByText("Part 1 of 2").waitFor({ timeout: 60_000 })
-const words = []
-while (!(await page.getByText("Ready", { exact: true }).isVisible())) {
-  const word = await highlighted("reader-word")
-  if (word !== null && words.at(-1) !== word) words.push(word)
-  await page.waitForTimeout(40)
-}
+const words = await wordsRead()
 console.log(`    words read: ${words.join(" ")}`)
 check(
   words[0] === "first" && words.at(-1) === "second",
@@ -197,7 +226,7 @@ const size = () =>
 check((await size()) === "19px", "= zooms the text, twice to 19px")
 const area = await page.locator("main").boundingBox()
 const clip = { x: area.x, y: area.y, width: area.width, height: 240 }
-const document = await page.screenshot({ clip })
+const viewShot = await page.screenshot({ clip })
 await button("Edit text").click()
 await field.waitFor()
 await page.mouse.move(5, 5)
@@ -205,7 +234,7 @@ await page.mouse.move(5, 5)
 await page.waitForTimeout(400)
 const typed = await page.screenshot({ clip })
 await mkdir("test/shots", { recursive: true })
-await writeFile(`test/shots/zoom-view-${engine}.png`, document)
+await writeFile(`test/shots/zoom-view-${engine}.png`, viewShot)
 await writeFile(`test/shots/zoom-field-${engine}.png`, typed)
 const moved = await page.evaluate(
   async ([a, b]) => {
@@ -230,7 +259,7 @@ const moved = await page.evaluate(
     }
     return differing
   },
-  [document.toString("base64"), typed.toString("base64")]
+  [viewShot.toString("base64"), typed.toString("base64")]
 )
 check(moved === 0, `zoomed, the text stays in place (${moved} pixels differ)`)
 await page.reload()
@@ -244,6 +273,97 @@ check(
   "the text size is kept"
 )
 await page.evaluate(() => localStorage.removeItem("reader-text-size"))
+await page.reload()
+
+// Markdown is rendered, and read as it is shown: headings and list items as
+// sentences of their own, the marks left out.
+const markdown = [
+  "# A heading",
+  "",
+  "A paragraph with **bold** words and a [link](https://example.com). Its second sentence.",
+  "",
+  "- The first item",
+  "- The second item",
+  "",
+  "| Name | Age |",
+  "|---|---|",
+  "| Ada | 36 |",
+].join("\n")
+await field.focus()
+await field.dispatchEvent("paste")
+await field.fill(markdown)
+await view.waitFor()
+check(
+  (await view.locator("h1").textContent()) === "A heading" &&
+    (await view.locator("strong").textContent()) === "bold" &&
+    (await view.locator("li").count()) === 2 &&
+    (await view.locator("td").count()) === 2,
+  "Markdown is rendered"
+)
+
+const bold = await pointAtWord("bold")
+await page.mouse.move(bold.x, bold.y)
+await page.waitForTimeout(100)
+check(
+  (await highlighted("reader-hover")) ===
+    "A paragraph with bold words and a link.",
+  "pointing at Markdown lights up its sentence, across the marks"
+)
+
+// A link opens apart and reads nothing; it goes nowhere in the check.
+await context.route("https://example.com/**", (route) => route.abort())
+const popup = page.waitForEvent("popup")
+await view.getByRole("link", { name: "link" }).click()
+await (await popup).close()
+await page.waitForTimeout(300)
+check(
+  (await highlighted("reader-sentence")) === null &&
+    !(await page.getByText(/^Part \d/).isVisible()) &&
+    (await button("Pause").count()) === 0,
+  "a link opens apart and reads nothing"
+)
+
+const item = await pointAtWord("second item")
+await page.mouse.click(item.x, item.y)
+await page.getByText("Part 1 of 3").waitFor({ timeout: 60_000 })
+await page.waitForFunction(
+  () => CSS.highlights.get("reader-word")?.size > 0,
+  null,
+  { timeout: 60_000 }
+)
+check(
+  (await highlighted("reader-sentence")) === "The second item",
+  "clicking a list item reads from it, as a sentence of its own"
+)
+const itemWords = await wordsRead()
+console.log(`    words read: ${itemWords.join(" ")}`)
+check(
+  itemWords[0] === "The" &&
+    itemWords.includes("Name") &&
+    itemWords.includes("Ada") &&
+    !itemWords.some((word) => /[|#*]/.test(word)),
+  "the table after it is read row by row, with no marks"
+)
+
+const selectFrom = await pointAtWord("paragraph", 0.27)
+const selectTo = await pointAtWord("words", 0.63)
+await page.mouse.move(selectFrom.x, selectFrom.y)
+await page.mouse.down()
+await page.mouse.move(selectTo.x, selectTo.y, { steps: 8 })
+await page.mouse.up()
+await button("Read selection").click()
+const selectedWords = await wordsRead()
+console.log(`    words read: ${selectedWords.join(" ")}`)
+check(
+  selectedWords.join(" ") === "paragraph with bold words",
+  "a selection across bold text reads just those words"
+)
+
+await button("Edit text").click()
+check(
+  (await field.inputValue()) === markdown,
+  "Edit shows the Markdown as it was written"
+)
 
 if (errors.length > 0) fail(`errors: ${errors.join(" | ")}`)
 await context.close()

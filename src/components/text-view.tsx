@@ -1,3 +1,4 @@
+import { cn } from "cn"
 import { Play } from "lucide-react"
 import {
   type CSSProperties,
@@ -6,16 +7,26 @@ import {
   type RefObject,
   type UIEvent,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react"
 
 import { Button } from "@/components/ui/button"
+import type { TextDocument } from "@/lib/document"
+import {
+  boundaryOffset,
+  rangeOf,
+  readRuns,
+  type Run,
+  spokenOffset,
+} from "@/lib/runs"
 import { sentenceAt, type Span, wholeWords } from "@/lib/segments"
 import type { SpeechPlayer } from "@/speech/speech-player"
 
 type TextViewProps = {
-  text: string
+  /** The text as shown and read, while the view is shown. */
+  textDocument: TextDocument | null
   player: SpeechPlayer
   /** Shown in place of the text field. */
   shown: boolean
@@ -26,37 +37,44 @@ type TextViewProps = {
   /** The player bar, which a touch screen's Read selection sits above. */
   bar: RefObject<HTMLElement | null>
   onScroll: (event: UIEvent<HTMLElement>) => void
-  /** Reads the span of the text, as the reader asked by a click or a selection. */
+  /** Reads a span of the spoken text, asked for by a click or a selection. */
   onRead: (span: Span) => void
 }
 
 // How long after the reader scrolls the view stops following the reading.
 const HANDS_OFF_MS = 4000
 
-/** The text offset under a point, if it falls on the view's text. */
-function offsetAt(x: number, y: number, node: Text): number | null {
+/**
+ * Paints the whole view again. Safari repaints only the text of a highlight
+ * that is cleared or removed, leaving the rest of its line box painted; a
+ * change to the view's background, which stays clear, repaints all of it.
+ */
+function repaint(view: HTMLElement) {
+  view.style.backgroundColor =
+    view.style.backgroundColor === "" ? "rgb(255 255 255 / 0)" : ""
+}
+
+/** The place in the spoken text under a point, if it falls on read text. */
+function offsetAt(x: number, y: number, view: HTMLElement): number | null {
+  let node: Node | undefined
+  let offset = 0
   if ("caretPositionFromPoint" in document) {
     const position = document.caretPositionFromPoint(x, y)
-    return position?.offsetNode === node ? position.offset : null
+    node = position?.offsetNode
+    offset = position?.offset ?? 0
+  } else {
+    // Safari before 26.2 has only the older, non-standard form.
+    const range = (
+      document as {
+        caretRangeFromPoint?: (x: number, y: number) => Range | null
+      }
+    ).caretRangeFromPoint?.(x, y)
+    node = range?.startContainer
+    offset = range?.startOffset ?? 0
   }
-  // Safari before 26.2 has only the older, non-standard form.
-  const range = (
-    document as { caretRangeFromPoint?: (x: number, y: number) => Range | null }
-  ).caretRangeFromPoint?.(x, y)
-  return range?.startContainer === node ? range.startOffset : null
-}
-
-/** The view's text, which React keeps as a single text node. */
-function textNode(view: HTMLElement | null): Text | null {
-  const first = view?.firstChild
-  return first instanceof Text ? first : null
-}
-
-function textRange(node: Text, start: number, end: number): Range {
-  const range = new Range()
-  range.setStart(node, Math.min(start, node.length))
-  range.setEnd(node, Math.min(end, node.length))
-  return range
+  return node !== undefined && view.contains(node)
+    ? spokenOffset(node, offset)
+    : null
 }
 
 /**
@@ -67,7 +85,7 @@ function textRange(node: Text, start: number, end: number): Range {
  * the text without changing the page's structure.
  */
 export function TextView({
-  text,
+  textDocument,
   player,
   shown,
   reading,
@@ -84,12 +102,19 @@ export function TextView({
   const selecting = useRef(false)
   const hadSelection = useRef(false)
   const touched = useRef(false)
+  const spoken = textDocument?.spoken ?? ""
+
+  // Where each run of read text is on the page, found again when it changes.
+  const runs = useRef<Run[]>([])
+  useLayoutEffect(() => {
+    runs.current =
+      textDocument === null || ref.current === null ? [] : readRuns(ref.current)
+  }, [textDocument, ref])
 
   // The sentence being read, and the word in it.
   useEffect(() => {
     const view = ref.current
-    const node = textNode(view)
-    if (!reading || view === null || node === null || !("highlights" in CSS)) {
+    if (!reading || view === null || !("highlights" in CSS)) {
       return undefined
     }
 
@@ -140,22 +165,28 @@ export function TextView({
         const { chunk } = position
         sentence.clear()
         word.clear()
-        const spoken = textRange(
-          node,
+        const heard = rangeOf(
+          runs.current,
           chunk.start,
           chunk.start + chunk.text.length
         )
-        sentence.add(spoken)
-        if (position.word === null) {
-          follow(spoken)
-        } else {
-          const current = textRange(
-            node,
-            chunk.start + position.word.start,
-            chunk.start + position.word.end
-          )
+        const current =
+          position.word === null
+            ? null
+            : rangeOf(
+                runs.current,
+                chunk.start + position.word.start,
+                chunk.start + position.word.end
+              )
+        if (heard !== null) {
+          sentence.add(heard)
+        }
+        if (current !== null) {
           word.add(current)
-          follow(current)
+        }
+        const followed = current ?? heard
+        if (followed !== null) {
+          follow(followed)
         }
       }
       frame = requestAnimationFrame(tick)
@@ -167,8 +198,11 @@ export function TextView({
       view.removeEventListener("wheel", handsOn)
       view.removeEventListener("touchmove", handsOn)
       view.removeEventListener("keydown", handsOn)
+      sentence.clear()
+      word.clear()
       CSS.highlights.delete("reader-sentence")
       CSS.highlights.delete("reader-word")
+      repaint(view)
     }
     // The text cannot change while it is read: its field is hidden then.
   }, [reading, player, ref])
@@ -183,6 +217,7 @@ export function TextView({
     CSS.highlights.set("reader-hover", highlight)
     hover.current = { highlight, key: -1 }
     return () => {
+      highlight.clear()
       CSS.highlights.delete("reader-hover")
       hover.current = null
     }
@@ -190,22 +225,26 @@ export function TextView({
 
   const pointAt = (event: PointerEvent<HTMLDivElement>) => {
     const current = hover.current
-    const node = textNode(ref.current)
-    if (current === null || node === null || event.pointerType !== "mouse") {
+    const view = ref.current
+    if (current === null || view === null || event.pointerType !== "mouse") {
       return
     }
     const offset = selecting.current
       ? null
-      : offsetAt(event.clientX, event.clientY, node)
-    const sentence = offset === null ? null : sentenceAt(node.data, offset)
+      : offsetAt(event.clientX, event.clientY, view)
+    const sentence = offset === null ? null : sentenceAt(spoken, offset)
     const key = sentence?.start ?? -1
     if (key === current.key) {
       return
     }
     current.key = key
     current.highlight.clear()
-    if (sentence !== null) {
-      current.highlight.add(textRange(node, sentence.start, sentence.end))
+    const range =
+      sentence === null
+        ? null
+        : rangeOf(runs.current, sentence.start, sentence.end)
+    if (range !== null) {
+      current.highlight.add(range)
     }
   }
 
@@ -217,17 +256,24 @@ export function TextView({
   }
 
   // A click reads from the start of its sentence to the end of the text. A
-  // click that ends a selection, or only clears one, reads nothing.
+  // click that ends a selection, or only clears one, reads nothing, and one
+  // on a link follows it.
   const click = (event: MouseEvent<HTMLDivElement>) => {
-    const node = textNode(ref.current)
+    const view = ref.current
     const selected = window.getSelection()?.isCollapsed === false
-    if (node === null || event.detail > 1 || selected || hadSelection.current) {
+    if (
+      view === null ||
+      event.detail > 1 ||
+      selected ||
+      hadSelection.current ||
+      (event.target instanceof Element && event.target.closest("a") !== null)
+    ) {
       return
     }
-    const offset = offsetAt(event.clientX, event.clientY, node)
-    const sentence = offset === null ? null : sentenceAt(node.data, offset)
+    const offset = offsetAt(event.clientX, event.clientY, view)
+    const sentence = offset === null ? null : sentenceAt(spoken, offset)
     if (sentence !== null) {
-      onRead({ start: sentence.start, end: node.length })
+      onRead({ start: sentence.start, end: spoken.length })
     }
   }
 
@@ -238,10 +284,8 @@ export function TextView({
     }
     const update = () => {
       const view = ref.current
-      const node = textNode(view)
       const selected = window.getSelection()
       if (
-        node === null ||
         view === null ||
         selected === null ||
         selected.rangeCount === 0 ||
@@ -252,11 +296,25 @@ export function TextView({
         return
       }
       const range = selected.getRangeAt(0)
-      if (range.startContainer !== node || range.endContainer !== node) {
+      if (!view.contains(range.commonAncestorContainer)) {
         setSelection(null)
         return
       }
-      const span = wholeWords(node.data, range.startOffset, range.endOffset)
+      const span = wholeWords(
+        spoken,
+        boundaryOffset(
+          runs.current,
+          range.startContainer,
+          range.startOffset,
+          spoken.length
+        ),
+        boundaryOffset(
+          runs.current,
+          range.endContainer,
+          range.endOffset,
+          spoken.length
+        )
+      )
       const rect = range.getBoundingClientRect()
       const box = view.parentElement?.getBoundingClientRect()
       if (span === null || box === undefined) {
@@ -297,7 +355,7 @@ export function TextView({
       document.removeEventListener("selectionchange", update)
       document.removeEventListener("pointerup", released)
     }
-  }, [shown, ref, bar])
+  }, [shown, ref, bar, spoken])
 
   return (
     <>
@@ -322,9 +380,14 @@ export function TextView({
           leave()
         }}
         onClick={click}
-        className={className}
+        className={cn(
+          className,
+          textDocument?.markdown === true
+            ? "whitespace-pre-line"
+            : "whitespace-pre-wrap"
+        )}
       >
-        {text}
+        {textDocument?.content}
       </div>
       {shown && selection !== null && (
         <Button

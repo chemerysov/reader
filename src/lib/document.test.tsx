@@ -1,0 +1,101 @@
+import { isValidElement, type ReactElement } from "react"
+import { describe, expect, test } from "vitest"
+
+import { toDocument } from "./document"
+
+type Element = ReactElement<Record<string, unknown>>
+
+// Every element in the rendered content, depth first.
+function elements(content: unknown): Element[] {
+  if (Array.isArray(content)) {
+    return content.flatMap((child: unknown) => elements(child))
+  }
+  if (
+    content === null ||
+    typeof content !== "object" ||
+    !isValidElement<Record<string, unknown>>(content)
+  ) {
+    return []
+  }
+  return [content, ...elements(content.props["children"])]
+}
+
+function spoken(text: string) {
+  const document = toDocument(text)
+  // Each run is shown where the spoken text says it is, and between them
+  // there is only the break before a line or a table cell.
+  let end = 0
+  for (const element of elements(document.content)) {
+    const at = element.props["data-at"]
+    const shown = element.props["children"]
+    if (typeof at === "number" && typeof shown === "string") {
+      expect(document.spoken.slice(at, at + shown.length)).toBe(shown)
+      expect(at).toBeGreaterThanOrEqual(end)
+      expect(["", "\n", ", "]).toContain(document.spoken.slice(end, at))
+      end = at + shown.length
+    }
+  }
+  expect(end).toBe(document.spoken.length)
+  return document
+}
+
+describe("toDocument", () => {
+  test("leaves plain text as it is", () => {
+    for (const text of [
+      "One sentence. Another,\nwrapped onto a second line.",
+      "Visit https://example.com or www.example.org today.",
+      "2024. That was the year it began.",
+      "    An indented line, and <b>tags</b> typed as text.",
+    ]) {
+      expect(spoken(text)).toMatchObject({ markdown: false, spoken: text })
+    }
+  })
+
+  test("reads headings, paragraphs and lists as lines", () => {
+    expect(
+      spoken("# Title\n\nSome **bold** and _slanted_ text.\n\n- one\n- two")
+    ).toMatchObject({
+      markdown: true,
+      spoken: "Title\nSome bold and slanted text.\none\ntwo",
+    })
+  })
+
+  test("reads a table row by row, its cells as a list", () => {
+    expect(
+      spoken("| Name | Age |\n|---|---:|\n| Ada | 36 |\n| Alan | 41 |").spoken
+    ).toBe("Name, Age\nAda, 36\nAlan, 41")
+  })
+
+  test("reads code, quotes and line breaks as written", () => {
+    expect(
+      spoken("> Quoted\n\n```js\nconst x = 1\nx + 1\n```\n\na `b` c  \nd")
+        .spoken
+    ).toBe("Quoted\nconst x = 1\nx + 1\na b c\nd")
+  })
+
+  test("reads the words of links and pictures, not their addresses", () => {
+    const document = spoken(
+      "[a site](https://example.com), [a script](javascript:alert(1)) and ![a cat](cat.png)[^1].\n\n[^1]: A note."
+    )
+    expect(document.spoken).toBe("a site, a script and a cat.\nA note.")
+    const links = elements(document.content).filter(
+      (element) => element.type === "a"
+    )
+    expect(links.map((element) => element.props["href"])).toEqual([
+      "https://example.com/",
+    ])
+    expect(
+      elements(document.content).some((element) => element.type === "img")
+    ).toBe(false)
+  })
+
+  test("follows links defined elsewhere", () => {
+    const document = spoken("See [the docs][d].\n\n[d]: https://example.com")
+    expect(document.spoken).toBe("See the docs.")
+    expect(
+      elements(document.content).find((element) => element.type === "a")?.props[
+        "href"
+      ]
+    ).toBe("https://example.com/")
+  })
+})
