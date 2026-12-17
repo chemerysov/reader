@@ -1,6 +1,8 @@
+import type { Span } from "@/lib/segments"
+
 import type { Chunk } from "./chunks"
 import type { Device, FromWorker, ToWorker } from "./messages"
-import { isSpeed, savedSpeed, saveSpeed } from "./speed"
+import { speeds } from "./speed"
 import { stretch } from "./stretch"
 import type { WordTiming } from "./timing"
 
@@ -78,10 +80,10 @@ export class SpeechPlayer {
     chunkCount: 0,
     buffering: false,
     error: null,
-    speed: savedSpeed(),
+    speed: speeds.saved(),
   }
   #context: AudioContext | null = null
-  #pendingText: string | null = null
+  #pending: { text: string; span: Span | undefined } | null = null
   #session = 0
   #chunks: Chunk[] = []
   #words = new Map<number, WordTiming[]>()
@@ -126,10 +128,10 @@ export class SpeechPlayer {
   getSnapshot = () => this.#state
 
   /**
-   * Starts reading the text from the beginning, first loading the model if it
-   * is not loaded. Call from a user gesture.
+   * Starts reading the text, or the span of it given, first loading the model
+   * if it is not loaded. Call from a user gesture.
    */
-  read(text: string) {
+  read(text: string, span?: Span) {
     switch (this.#state.status) {
       case "starting":
         return
@@ -138,7 +140,7 @@ export class SpeechPlayer {
       case "loading":
         this.stop()
         this.#unlockAudio()
-        this.#pendingText = text
+        this.#pending = { text, span }
         this.#update({
           status: "loading",
           pending: true,
@@ -153,7 +155,7 @@ export class SpeechPlayer {
       default:
         this.stop()
         this.#unlockAudio()
-        this.#start(text)
+        this.#start(text, span)
     }
   }
 
@@ -175,7 +177,7 @@ export class SpeechPlayer {
 
   /** Ends the reading, or drops the one waiting for the model. */
   stop() {
-    this.#pendingText = null
+    this.#pending = null
     this.#reset()
     // Releases the audio hardware while nothing is being read.
     void this.#context?.suspend()
@@ -196,10 +198,10 @@ export class SpeechPlayer {
    * scheduled again from the point being heard.
    */
   setSpeed(speed: number) {
-    if (!isSpeed(speed) || speed === this.#state.speed) {
+    if (!speeds.has(speed) || speed === this.#state.speed) {
       return
     }
-    saveSpeed(speed)
+    speeds.save(speed)
     this.#update({ speed })
     const context = this.#context
     const current = this.#scheduled[0]
@@ -295,9 +297,15 @@ export class SpeechPlayer {
     void this.#context.resume()
   }
 
-  #start(text: string) {
+  #start(text: string, span: Span | undefined) {
     this.#update({ status: "playing", buffering: true, error: null })
-    this.#post({ type: "split", requestId: this.#session, text })
+    this.#post({
+      type: "split",
+      requestId: this.#session,
+      text,
+      from: span?.start ?? 0,
+      to: span?.end ?? text.length,
+    })
   }
 
   #handle(message: FromWorker) {
@@ -319,11 +327,11 @@ export class SpeechPlayer {
           loadProgress: null,
           pending: false,
         })
-        const text = this.#pendingText
-        this.#pendingText = null
-        if (text !== null) {
+        const pending = this.#pending
+        this.#pending = null
+        if (pending !== null) {
           this.#reset()
-          this.#start(text)
+          this.#start(pending.text, pending.span)
         }
         return
       }
@@ -448,7 +456,7 @@ export class SpeechPlayer {
 
   /** The model could not be loaded, or the worker stopped. */
   #fail(error: string) {
-    this.#pendingText = null
+    this.#pending = null
     this.#reset()
     void this.#context?.suspend()
     this.#update({

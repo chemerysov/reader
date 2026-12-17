@@ -7,7 +7,8 @@ export type Device = "webgpu" | "wasm"
 
 export type ToWorker =
   | { type: "load" }
-  | { type: "split"; requestId: number; text: string }
+  /** Splits the text from `from` to `to` into the chunks to read. */
+  | { type: "split"; requestId: number; text: string; from: number; to: number }
   | { type: "generate"; requestId: number; index: number; text: string }
 
 export type FromWorker =

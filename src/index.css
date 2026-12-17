@@ -93,7 +93,12 @@
   }
 }
 
-/* The sentence being read, and the word in it (src/components/reading-view.tsx). */
+/* The sentence under the pointer, the sentence being read and the word in it
+   (src/components/text-view.tsx). */
+::highlight(reader-hover) {
+  background-color: color-mix(in oklab, var(--foreground) 6%, transparent);
+}
+
 ::highlight(reader-sentence) {
   background-color: color-mix(in oklab, var(--primary) 10%, transparent);
 }

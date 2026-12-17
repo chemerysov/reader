@@ -14,7 +14,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip"
-import { formatSpeed, SPEEDS } from "@/speech/speed"
+import { formatSpeed, speeds } from "@/speech/speed"
 
 type SpeedMenuProps = {
   speed: number
@@ -53,7 +53,7 @@ export function SpeedMenu({ speed, onChange }: SpeedMenuProps) {
             value={speed}
             onValueChange={(value: number) => onChange(value)}
           >
-            {SPEEDS.map((each) => (
+            {speeds.values.map((each) => (
               <DropdownMenuRadioItem
                 key={each}
                 value={each}

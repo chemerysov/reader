@@ -1,5 +1,6 @@
 import { cn } from "cn"
 import { Pause, Play, Square } from "lucide-react"
+import type { RefObject } from "react"
 
 import { SpeedMenu } from "@/components/speed-menu"
 import { Button } from "@/components/ui/button"
@@ -14,6 +15,7 @@ import { DOWNLOAD_MB } from "@/speech/model"
 import type { PlayerState } from "@/speech/speech-player"
 
 type PlayerBarProps = {
+  ref: RefObject<HTMLDivElement | null>
   state: PlayerState
   hasText: boolean
   onToggle: () => void
@@ -22,6 +24,7 @@ type PlayerBarProps = {
 }
 
 export function PlayerBar({
+  ref,
   state,
   hasText,
   onToggle,
@@ -53,7 +56,10 @@ export function PlayerBar({
   return (
     <div className="pointer-events-none absolute inset-x-0 bottom-6 flex justify-center px-4">
       {/* On a phone the status takes a line of its own under the buttons. */}
-      <div className="pointer-events-auto flex items-center gap-1 rounded-xl border bg-popover/90 p-1.5 shadow-lg shadow-black/5 backdrop-blur-md max-sm:grid max-sm:grid-cols-[repeat(3,auto)] max-sm:justify-items-center dark:shadow-black/40">
+      <div
+        ref={ref}
+        className="pointer-events-auto flex items-center gap-1 rounded-xl border bg-popover/90 p-1.5 shadow-lg shadow-black/5 backdrop-blur-md max-sm:grid max-sm:grid-cols-[repeat(3,auto)] max-sm:justify-items-center dark:shadow-black/40"
+      >
         <Button
           onClick={onToggle}
           disabled={!canToggle}

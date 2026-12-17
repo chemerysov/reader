@@ -41,7 +41,9 @@ for (const name of engines) {
     await page.goto(base, { waitUntil: "load" })
     await page.evaluate(() => document.fonts.ready)
     // The status settles once the worker has looked for the model.
-    await page.getByText(/Voice not downloaded|Loading voice|Heart/).waitFor()
+    await page
+      .getByText(/Voice not downloaded|Loading voice|Heart/)
+      .waitFor({ state: "attached" })
     // WebKit's screenshots add a style of their own, which the policy refuses,
     // so what a screenshot causes is dropped.
     const shot = async (state) => {

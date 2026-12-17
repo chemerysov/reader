@@ -163,8 +163,8 @@ if (status.includes("Voice not downloaded")) {
 }
 
 // The text field before a reading, to compare with the view that takes its
-// place. Without the caret, which blinks.
-await page.getByLabel("Text to read aloud").blur()
+// place. Leaving the field would show the view, and screenshots leave out
+// the caret anyway.
 const main = page.locator("main")
 const box = await main.boundingBox()
 const textArea = {

@@ -71,4 +71,10 @@ describe("locateChunks", () => {
       ]
     )
   })
+
+  it("finds chunks from a given place in the text", () => {
+    expect(locateChunks("One. Two. One.", ["One."], 5)).toEqual([
+      { text: "One.", start: 10 },
+    ])
+  })
 })

@@ -210,7 +210,11 @@ if (!self.name.startsWith("em-pthread")) {
         post({
           type: "chunks",
           requestId: message.requestId,
-          chunks: locateChunks(message.text, splitIntoChunks(message.text)),
+          chunks: locateChunks(
+            message.text,
+            splitIntoChunks(message.text.slice(message.from, message.to)),
+            message.from
+          ),
         })
         break
       case "generate":
