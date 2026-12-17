@@ -15,8 +15,10 @@ import {
   useState,
 } from "react"
 
+import { Keys } from "@/components/keys"
 import { Button } from "@/components/ui/button"
 import type { TextDocument } from "@/lib/document"
+import { shortcuts } from "@/lib/keyboard"
 import {
   boundaryOffset,
   rangeOf,
@@ -64,21 +66,41 @@ const SCROLL_KEYS = new Set([
 ])
 
 /**
- * Brings what is being read into the upper part of the view, clear of the
- * bar at the bottom, when it is outside it.
+ * Holds the line being read a third of the way down the view: scrolls there
+ * each time the reading goes on to a line below that, and whenever it is out
+ * of sight above. Returns where the view was sent, so that the next words on
+ * the same line do not send it again while it is still on its way.
  */
-function bringIntoView(view: HTMLElement, target: Range) {
+function hold(
+  view: HTMLElement,
+  target: Range,
+  aim: number | null
+): number | null {
   const box = view.getBoundingClientRect()
-  const rect = target.getBoundingClientRect()
-  if (rect.top >= box.top + 48 && rect.bottom <= box.bottom - 144) {
-    return
+  // The first line of a sentence that has no timed words; an empty box is
+  // the end of the line before it.
+  const line =
+    [...target.getClientRects()].find((rect) => rect.width > 0) ??
+    target.getBoundingClientRect()
+  const top = line.top - box.top
+  const place = box.height / 3
+  const to = Math.min(
+    Math.max(view.scrollTop + top - place, 0),
+    view.scrollHeight - view.clientHeight
+  )
+  if (
+    (top <= place + 1 && top >= 48) ||
+    (aim !== null && Math.abs(to - aim) < line.height / 2)
+  ) {
+    return aim
   }
-  view.scrollBy({
-    top: rect.top - box.top - box.height / 3,
+  view.scrollTo({
+    top: to,
     behavior: matchMedia("(prefers-reduced-motion: reduce)").matches
       ? "instant"
       : "smooth",
   })
+  return to
 }
 
 /**
@@ -118,7 +140,7 @@ function offsetAt(x: number, y: number, view: HTMLElement): number | null {
  * The text as a document. Pointing at a sentence lights it up and clicking it
  * reads from there; selecting text offers to read just that. While a reading
  * plays, the sentence and the word being heard are highlighted, and the view
- * follows them unless the reader has just scrolled. The highlights paint over
+ * follows them line by line until the reader scrolls away. The highlights paint over
  * the text without changing the page's structure.
  */
 export function TextView({
@@ -144,14 +166,16 @@ export function TextView({
   const touched = useRef(false)
   const spoken = textDocument?.spoken ?? ""
 
-  // What is being read, kept for Follow reading.
+  // What is being read, kept for Follow reading, and where the view was last
+  // sent to keep it in sight.
   const latest = useRef<Range | null>(null)
+  const aim = useRef<number | null>(null)
   useImperativeHandle(
     handle,
     () => ({
       showReading() {
         if (ref.current !== null && latest.current !== null) {
-          bringIntoView(ref.current, latest.current)
+          aim.current = hold(ref.current, latest.current, null)
         }
       },
     }),
@@ -184,15 +208,18 @@ export function TextView({
 
     // Scrolling by hand stops the view following the reading, until Follow
     // reading or the next reading; the view's own scrolling does not.
-    const away = () => scrolledAway()
+    const away = () => {
+      aim.current = null
+      scrolledAway()
+    }
     const awayByKey = (event: KeyboardEvent) => {
       if (SCROLL_KEYS.has(event.key)) {
-        scrolledAway()
+        away()
       }
     }
     const awayByScrollbar = (event: globalThis.PointerEvent) => {
       if (event.target === view && event.offsetX > view.clientWidth) {
-        scrolledAway()
+        away()
       }
     }
     view.addEventListener("wheel", away, { passive: true })
@@ -235,7 +262,7 @@ export function TextView({
         const followed = current ?? heard
         latest.current = followed
         if (followed !== null && isFollowing()) {
-          bringIntoView(view, followed)
+          aim.current = hold(view, followed, aim.current)
         }
       }
       frame = requestAnimationFrame(tick)
@@ -245,6 +272,7 @@ export function TextView({
     return () => {
       cancelAnimationFrame(frame)
       latest.current = null
+      aim.current = null
       view.removeEventListener("wheel", away)
       view.removeEventListener("touchmove", away)
       view.removeEventListener("keydown", awayByKey)
@@ -408,6 +436,40 @@ export function TextView({
     }
   }, [shown, ref, bar, spoken])
 
+  function readSelection(span: Span) {
+    onRead(span)
+    window.getSelection()?.removeAllRanges()
+    setSelection(null)
+  }
+
+  // Enter reads the selection offered, unless a control has the focus.
+  const offered = shown && selection !== null
+  const readOffered = useEffectEvent(() => {
+    if (selection !== null) {
+      readSelection(selection.span)
+    }
+  })
+  useEffect(() => {
+    if (!offered) {
+      return undefined
+    }
+    const press = (event: KeyboardEvent) => {
+      if (
+        event.key === "Enter" &&
+        !event.metaKey &&
+        !event.ctrlKey &&
+        !event.altKey &&
+        !event.shiftKey &&
+        (event.target === ref.current || event.target === document.body)
+      ) {
+        event.preventDefault()
+        readOffered()
+      }
+    }
+    document.addEventListener("keydown", press)
+    return () => document.removeEventListener("keydown", press)
+  }, [offered, ref])
+
   return (
     <>
       {/* A click is the pointer's way to read from a sentence; the keyboard
@@ -440,21 +502,25 @@ export function TextView({
       >
         {textDocument?.content}
       </div>
-      {shown && selection !== null && (
+      {offered && (
         <Button
           size="sm"
           // Keeps the selection while the button is pressed.
           onPointerDown={(event) => event.preventDefault()}
-          onClick={() => {
-            onRead(selection.span)
-            window.getSelection()?.removeAllRanges()
-            setSelection(null)
-          }}
+          onClick={() => readSelection(selection.span)}
+          aria-keyshortcuts={shortcuts.readSelection.aria}
           style={selection.place}
-          className="absolute z-10 -translate-x-1/2 gap-1.5 shadow-lg shadow-black/10"
+          className="absolute z-10 -translate-x-1/2 gap-3 shadow-lg shadow-black/10 pointer-fine:pr-1"
         >
-          <Play className="fill-current" aria-hidden="true" />
-          Read selection
+          <span className="flex items-center gap-1.5">
+            <Play className="fill-current" aria-hidden="true" />
+            Read selection
+          </span>
+          {/* Touch screens have no keys to press. */}
+          <Keys
+            shortcut={shortcuts.readSelection}
+            className="h-4 min-w-4 bg-primary-foreground/15 text-primary-foreground pointer-coarse:hidden"
+          />
         </Button>
       )}
     </>

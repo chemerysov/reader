@@ -8,12 +8,13 @@ import {
   DropdownMenuRadioItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
-import { Kbd } from "@/components/ui/kbd"
+import { Keys } from "@/components/keys"
 import {
   Tooltip,
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip"
+import { shortcuts } from "@/lib/keyboard"
 import { formatSpeed, speeds } from "@/speech/speed"
 
 type SpeedMenuProps = {
@@ -32,7 +33,7 @@ export function SpeedMenu({ speed, onChange }: SpeedMenuProps) {
                 <Button
                   variant="ghost"
                   aria-label={`Speed, ${formatSpeed(speed)}`}
-                  aria-keyshortcuts="Shift+Period Shift+Comma"
+                  aria-keyshortcuts={shortcuts.speed.aria}
                   className="w-11 px-0 tabular-nums"
                 />
               }
@@ -42,8 +43,7 @@ export function SpeedMenu({ speed, onChange }: SpeedMenuProps) {
           {formatSpeed(speed)}
         </DropdownMenuTrigger>
         <TooltipContent>
-          Speed <Kbd>&lt;</Kbd>
-          <Kbd>&gt;</Kbd>
+          Speed <Keys shortcut={shortcuts.speed} />
         </TooltipContent>
       </Tooltip>
       <DropdownMenuContent side="top" align="center" className="min-w-24">

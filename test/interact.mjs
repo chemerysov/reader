@@ -1,8 +1,9 @@
 // The text as a document, from the build (pnpm build first): pasting,
 // leaving the field, Done editing or Escape shows it, Edit brings the field
 // back, pointing at a sentence lights it up, clicking it reads from there,
-// selecting text reads just that, zooming keeps the text in place, and
-// Markdown is rendered and read as shown. Nothing it plays is heard.
+// selecting text reads just that, zooming keeps the text in place, Markdown
+// is rendered and read as shown, the view follows the reading line by line,
+// and the keys do what their buttons do. Nothing it plays is heard.
 //   node test/interact.mjs          ENGINE=webkit or firefox for those
 import { mkdir, writeFile } from "node:fs/promises"
 
@@ -221,6 +222,21 @@ check(
   "a click that clears a selection reads nothing"
 )
 
+// Enter reads the selection offered.
+await page.mouse.move(from.x, from.y)
+await page.mouse.down()
+await page.mouse.move(to.x, to.y, { steps: 8 })
+await page.mouse.up()
+await button("Read selection").waitFor()
+await page.keyboard.press("Enter")
+await page.getByText("Part 1 of 2").waitFor({ timeout: 60_000 })
+check(
+  (await button("Read selection").count()) === 0,
+  "Enter reads the selection offered"
+)
+await page.keyboard.press("Escape")
+await page.getByText("Ready", { exact: true }).waitFor()
+
 // Zooming makes the text larger, keeps it where the field had it, and is
 // kept for the next visit. The pointer is moved off the text first, so that
 // no sentence is lit up under it.
@@ -370,8 +386,9 @@ check(
   "Edit shows the Markdown as it was written"
 )
 
-// The view keeps the reading in sight by itself. Scrolling by hand stops
-// that and offers Follow reading, which brings the reading back.
+// The view holds the line being read a third of the way down, moving with
+// each line. Scrolling by hand stops that and offers Follow reading, which
+// brings the reading back, as F does.
 await page.reload()
 const lines = Array.from(
   { length: 60 },
@@ -393,11 +410,28 @@ const reached = (line) =>
     `Line ${line} is a short sentence.`,
     { timeout: 60_000 }
   )
+// How far the sentence being read is from a third of the way down.
+const offHold = () =>
+  page.evaluate(() => {
+    const range = CSS.highlights.get("reader-sentence")?.values().next().value
+    const box = document
+      .querySelector('[aria-label="Text"]')
+      .getBoundingClientRect()
+    return range.getBoundingClientRect().top - box.top - box.height / 3
+  })
 const start = await pointAtWord("Line 18 is", 0.3)
 await page.mouse.click(start.x, start.y)
 await reached(22)
 await page.waitForTimeout(800)
-check((await scrollTop()) > 0, "the view follows the reading by itself")
+const at22 = { top: await scrollTop(), off: await offHold() }
+await reached(23)
+await page.waitForTimeout(800)
+const at23 = { top: await scrollTop(), off: await offHold() }
+console.log(`    off the hold: ${at22.off.toFixed(1)}, ${at23.off.toFixed(1)}`)
+check(
+  Math.abs(at22.off) < 4 && Math.abs(at23.off) < 4 && at23.top > at22.top,
+  "the view holds the line being read a third down, moving with each line"
+)
 await page.mouse.move(640, 400)
 await page.mouse.wheel(0, 700)
 await page.waitForTimeout(600)
@@ -424,7 +458,33 @@ check(
   inSight && (await button("Follow reading").count()) === 0,
   "Follow reading brings the reading back into sight"
 )
+await page.mouse.wheel(0, 700)
+await button("Follow reading").waitFor({ timeout: 5000 })
+await page.keyboard.press("f")
+await page.waitForTimeout(1000)
+check(
+  (await button("Follow reading").count()) === 0 &&
+    Math.abs(await offHold()) < 40,
+  "F follows the reading again"
+)
+
+// ? opens About, with the keys; E edits the text, which stops the reading.
+await page.keyboard.press("?")
+const about = page.getByRole("dialog", { name: "About Reader" })
+await about.waitFor()
+check(
+  await about.getByText("Edit the text").isVisible(),
+  "? opens About, which lists the keys"
+)
 await page.keyboard.press("Escape")
+await about.waitFor({ state: "hidden" })
+await page.keyboard.press("e")
+await field.waitFor()
+check(
+  (await field.evaluate((element) => element === document.activeElement)) &&
+    (await button("Pause").count()) === 0,
+  "E edits the text and stops the reading"
+)
 
 if (errors.length > 0) fail(`errors: ${errors.join(" | ")}`)
 await context.close()

@@ -12,10 +12,10 @@ import {
 import { AboutDialog } from "@/components/about-dialog"
 import { EngineStatus } from "@/components/engine-status"
 import { Logo } from "@/components/logo"
+import { Keys } from "@/components/keys"
 import { PlayerBar } from "@/components/player-bar"
 import { TextView, type TextViewHandle } from "@/components/text-view"
 import { Button } from "@/components/ui/button"
-import { Kbd } from "@/components/ui/kbd"
 import {
   Tooltip,
   TooltipContent,
@@ -23,7 +23,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip"
 import { toDocument } from "@/lib/document"
-import { hasModifier } from "@/lib/keyboard"
+import { hasModifier, type Shortcut, shortcuts } from "@/lib/keyboard"
 import type { Span } from "@/lib/segments"
 import { textSizes, zoomed } from "@/lib/text-size"
 import { speeds } from "@/speech/speed"
@@ -65,6 +65,7 @@ export function App() {
   // The view keeps what is being read in sight until the reader scrolls by
   // hand, and again from Follow reading or the next reading.
   const [following, setFollowing] = useState(true)
+  const [aboutOpen, setAboutOpen] = useState(false)
   const scrolled = useRef({ top: 0, share: 0 })
   const pasting = useRef(false)
   const focusShown = useRef(false)
@@ -142,10 +143,11 @@ export function App() {
   }
 
   const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
-    // Keys pressed in a dialog are its own: Escape closes it.
+    // Keys pressed in a dialog or a menu are its own: Escape closes it, and a
+    // letter in a menu moves to an item.
     if (
       event.target instanceof Element &&
-      event.target.closest('[role="dialog"]') !== null
+      event.target.closest('[role="dialog"], [role="menu"]') !== null
     ) {
       return
     }
@@ -179,6 +181,24 @@ export function App() {
         event.preventDefault()
         zoom(event.key === "-" ? -1 : 1)
         return
+      case "e":
+      case "E":
+        if (showView) {
+          event.preventDefault()
+          edit()
+        }
+        return
+      case "f":
+      case "F":
+        if (reading) {
+          event.preventDefault()
+          follow()
+        }
+        return
+      case "?":
+        event.preventDefault()
+        setAboutOpen(true)
+        return
     }
   })
 
@@ -207,14 +227,19 @@ export function App() {
             {/* Edit and Done editing share a place, kept while the field is
                 empty, so that nothing moves. */}
             {showView ? (
-              <HeaderButton key="edit" label="Edit text" onClick={edit}>
+              <HeaderButton
+                key="edit"
+                label="Edit text"
+                shortcut={shortcuts.edit}
+                onClick={edit}
+              >
                 <Pencil aria-hidden="true" />
               </HeaderButton>
             ) : (
               <HeaderButton
                 key="done"
                 label="Done editing"
-                shortcut="Escape"
+                shortcut={shortcuts.done}
                 hidden={!hasText}
                 onClick={done}
               >
@@ -227,7 +252,7 @@ export function App() {
             </div>
             <HeaderButton
               label="Smaller text"
-              shortcut="-"
+              shortcut={shortcuts.smaller}
               disabled={zoomed(textSize, -1) === null}
               onClick={() => zoom(-1)}
             >
@@ -235,13 +260,17 @@ export function App() {
             </HeaderButton>
             <HeaderButton
               label="Larger text"
-              shortcut="="
+              shortcut={shortcuts.larger}
               disabled={zoomed(textSize, 1) === null}
               onClick={() => zoom(1)}
             >
               <ZoomIn aria-hidden="true" />
             </HeaderButton>
-            <AboutDialog device={state.device} />
+            <AboutDialog
+              device={state.device}
+              open={aboutOpen}
+              onOpenChange={setAboutOpen}
+            />
           </div>
         </header>
         <main
@@ -324,7 +353,7 @@ export function App() {
 
 type HeaderButtonProps = {
   label: string
-  shortcut?: string
+  shortcut?: Shortcut
   disabled?: boolean
   /** Not seen and not reached, though it keeps its place. */
   hidden?: boolean
@@ -348,7 +377,9 @@ function HeaderButton({
             variant="ghost"
             size="icon-sm"
             aria-label={label}
-            {...(shortcut !== undefined && { "aria-keyshortcuts": shortcut })}
+            {...(shortcut !== undefined && {
+              "aria-keyshortcuts": shortcut.aria,
+            })}
             disabled={disabled ?? false}
             onClick={onClick}
             className={hidden === true ? "invisible" : undefined}
@@ -359,9 +390,7 @@ function HeaderButton({
       </TooltipTrigger>
       <TooltipContent side="bottom">
         {label}
-        {shortcut !== undefined && (
-          <Kbd>{shortcut === "Escape" ? "Esc" : shortcut}</Kbd>
-        )}
+        {shortcut !== undefined && <Keys shortcut={shortcut} />}
       </TooltipContent>
     </Tooltip>
   )

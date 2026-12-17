@@ -1,6 +1,8 @@
+import { cn } from "cn"
 import { Info } from "lucide-react"
 import type { ReactNode } from "react"
 
+import { Keys } from "@/components/keys"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -10,24 +12,67 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog"
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip"
+import { type Shortcut, shortcuts } from "@/lib/keyboard"
 import type { Device } from "@/speech/messages"
 import { DOWNLOAD_MB } from "@/speech/model"
 
-export function AboutDialog({ device }: { device: Device | null }) {
+const KEYS: [string, Shortcut][] = [
+  ["Read aloud, pause or resume", shortcuts.toggle],
+  ["Stop", shortcuts.stop],
+  ["Read the selection", shortcuts.readSelection],
+  ["Follow the reading", shortcuts.follow],
+  ["Edit the text", shortcuts.edit],
+  ["Done editing", shortcuts.done],
+  ["Slower or faster", shortcuts.speed],
+  [
+    "Smaller or larger text",
+    {
+      keys: [...shortcuts.smaller.keys, ...shortcuts.larger.keys],
+      aria: `${shortcuts.smaller.aria} ${shortcuts.larger.aria}`,
+    },
+  ],
+]
+
+type AboutDialogProps = {
+  device: Device | null
+  open: boolean
+  onOpenChange: (open: boolean) => void
+}
+
+export function AboutDialog({ device, open, onOpenChange }: AboutDialogProps) {
   const size =
     device === null
       ? `${DOWNLOAD_MB.webgpu} MB with a graphics card the browser can use, ${DOWNLOAD_MB.wasm} MB without`
       : `${DOWNLOAD_MB[device]} MB on this device`
 
   return (
-    <Dialog>
-      <DialogTrigger
-        render={
-          <Button variant="ghost" size="icon-sm" aria-label="About Reader" />
-        }
-      >
-        <Info aria-hidden="true" />
-      </DialogTrigger>
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <Tooltip>
+        <DialogTrigger
+          render={
+            <TooltipTrigger
+              render={
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label="About Reader"
+                  aria-keyshortcuts={shortcuts.about.aria}
+                />
+              }
+            />
+          }
+        >
+          <Info aria-hidden="true" />
+        </DialogTrigger>
+        <TooltipContent side="bottom">
+          About Reader <Keys shortcut={shortcuts.about} />
+        </TooltipContent>
+      </Tooltip>
       <DialogContent className="max-h-[calc(100svh-2rem)] gap-5 overflow-y-auto sm:max-w-md">
         <DialogHeader>
           <DialogTitle>About Reader</DialogTitle>
@@ -45,6 +90,22 @@ export function AboutDialog({ device }: { device: Device | null }) {
             model runs in this browser, and the text you paste never leaves this
             device.
           </p>
+        </Section>
+        {/* Touch screens have no keys to press. */}
+        <Section title="Keyboard" className="pointer-coarse:hidden">
+          <dl className="flex flex-col gap-1.5">
+            {KEYS.map(([label, shortcut]) => (
+              <div
+                key={label}
+                className="flex items-center justify-between gap-4"
+              >
+                <dt>{label}</dt>
+                <dd className="flex gap-1">
+                  <Keys shortcut={shortcut} />
+                </dd>
+              </div>
+            ))}
+          </dl>
         </Section>
         <Section title="Privacy">
           <p>
@@ -83,9 +144,17 @@ export function AboutDialog({ device }: { device: Device | null }) {
   )
 }
 
-function Section({ title, children }: { title: string; children: ReactNode }) {
+function Section({
+  title,
+  className,
+  children,
+}: {
+  title: string
+  className?: string
+  children: ReactNode
+}) {
   return (
-    <section className="flex flex-col gap-1.5">
+    <section className={cn("flex flex-col gap-1.5", className)}>
       <h3 className="font-medium text-foreground">{title}</h3>
       <div className="flex flex-col gap-2 text-muted-foreground">
         {children}

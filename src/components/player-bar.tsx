@@ -2,15 +2,16 @@ import { cn } from "cn"
 import { LocateFixed, Pause, Play, Square } from "lucide-react"
 import type { RefObject } from "react"
 
+import { Keys } from "@/components/keys"
 import { SpeedMenu } from "@/components/speed-menu"
 import { Button } from "@/components/ui/button"
-import { Kbd, KbdGroup } from "@/components/ui/kbd"
+import { KbdGroup } from "@/components/ui/kbd"
 import {
   Tooltip,
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip"
-import { modifier } from "@/lib/keyboard"
+import { shortcuts } from "@/lib/keyboard"
 import { DOWNLOAD_MB } from "@/speech/model"
 import type { PlayerState } from "@/speech/speech-player"
 
@@ -69,10 +70,14 @@ export function PlayerBar({
         <Button
           variant="outline"
           onClick={onFollow}
-          className="pointer-events-auto h-8 animate-in gap-1.5 rounded-xl bg-popover/90 px-3 shadow-lg shadow-black/5 backdrop-blur-md duration-200 fade-in-0 slide-in-from-bottom-1 motion-reduce:animate-none dark:bg-popover/90 dark:shadow-black/40"
+          aria-keyshortcuts={shortcuts.follow.aria}
+          className="pointer-events-auto h-8 animate-in gap-3 rounded-xl bg-popover/90 px-3 shadow-lg shadow-black/5 backdrop-blur-md duration-200 fade-in-0 slide-in-from-bottom-1 motion-reduce:animate-none dark:bg-popover/90 dark:shadow-black/40 pointer-fine:pr-1.5"
         >
-          <LocateFixed aria-hidden="true" />
-          Follow reading
+          <span className="flex items-center gap-1.5">
+            <LocateFixed aria-hidden="true" />
+            Follow reading
+          </span>
+          <Keys shortcut={shortcuts.follow} className="pointer-coarse:hidden" />
         </Button>
       )}
       {/* On a phone the status takes a line of its own under the buttons. */}
@@ -80,7 +85,7 @@ export function PlayerBar({
         <Button
           onClick={onToggle}
           disabled={!canToggle}
-          aria-keyshortcuts={`${modifier.aria}+Enter`}
+          aria-keyshortcuts={shortcuts.toggle.aria}
           className="min-w-26 justify-between gap-3 pointer-coarse:justify-center pointer-fine:min-w-39 pointer-fine:pr-1"
         >
           <span className="flex items-center gap-1.5">
@@ -89,12 +94,10 @@ export function PlayerBar({
           </span>
           {/* Touch screens have no keys to press. */}
           <KbdGroup className="pointer-coarse:hidden">
-            <Kbd className="bg-primary-foreground/15 text-primary-foreground">
-              {modifier.label}
-            </Kbd>
-            <Kbd className="bg-primary-foreground/15 text-primary-foreground">
-              ↵
-            </Kbd>
+            <Keys
+              shortcut={shortcuts.toggle}
+              className="bg-primary-foreground/15 text-primary-foreground"
+            />
           </KbdGroup>
         </Button>
         <Tooltip>
@@ -106,14 +109,14 @@ export function PlayerBar({
                 onClick={onStop}
                 disabled={!active}
                 aria-label="Stop"
-                aria-keyshortcuts="Escape"
+                aria-keyshortcuts={shortcuts.stop.aria}
               />
             }
           >
             <Square className="fill-current" aria-hidden="true" />
           </TooltipTrigger>
           <TooltipContent>
-            Stop <Kbd>Esc</Kbd>
+            Stop <Keys shortcut={shortcuts.stop} />
           </TooltipContent>
         </Tooltip>
         <SpeedMenu speed={state.speed} onChange={onSpeed} />
