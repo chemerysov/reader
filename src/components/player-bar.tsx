@@ -8,6 +8,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip"
 import { modifier } from "@/lib/keyboard"
+import { DOWNLOAD_MB } from "@/speech/model"
 import type { PlayerState } from "@/speech/speech-player"
 
 type PlayerBarProps = {
@@ -23,8 +24,16 @@ export function PlayerBar({
   onToggle,
   onStop,
 }: PlayerBarProps) {
-  const active = state.status === "playing" || state.status === "paused"
-  const canToggle = active || (state.status === "ready" && hasText)
+  const reading = state.status === "playing" || state.status === "paused"
+  const active = reading || state.pending
+  const canToggle =
+    reading ||
+    (hasText &&
+      !state.pending &&
+      (state.status === "ready" ||
+        state.status === "idle" ||
+        state.status === "loading" ||
+        state.status === "error"))
   const primary =
     state.status === "playing"
       ? { label: "Pause", Icon: Pause }
@@ -39,13 +48,14 @@ export function PlayerBar({
           onClick={onToggle}
           disabled={!canToggle}
           aria-keyshortcuts={`${modifier.aria}+Enter`}
-          className="min-w-39 justify-between gap-3 pr-1"
+          className="min-w-26 justify-between gap-3 pointer-coarse:justify-center pointer-fine:min-w-39 pointer-fine:pr-1"
         >
           <span className="flex items-center gap-1.5">
             <primary.Icon className="fill-current" aria-hidden="true" />
             {primary.label}
           </span>
-          <KbdGroup>
+          {/* Touch screens have no keys to press. */}
+          <KbdGroup className="pointer-coarse:hidden">
             <Kbd className="bg-primary-foreground/15 text-primary-foreground">
               {modifier.label}
             </Kbd>
@@ -76,7 +86,8 @@ export function PlayerBar({
         <div aria-hidden="true" className="mx-1 h-4 w-px bg-border" />
         <p
           className={
-            state.error !== null && state.status === "ready"
+            state.error !== null &&
+            (state.status === "ready" || state.status === "error")
               ? "w-40 px-1 text-xs text-destructive"
               : "w-40 px-1 text-xs text-muted-foreground tabular-nums"
           }
@@ -90,10 +101,21 @@ export function PlayerBar({
 
 function describe(state: PlayerState, hasText: boolean): string {
   switch (state.status) {
+    case "starting":
+      return hasText ? "" : "Paste text to begin"
+    case "idle":
+      if (!hasText) {
+        return "Paste text to begin"
+      }
+      return state.device === null
+        ? "Downloads the voice first"
+        : `Downloads ${DOWNLOAD_MB[state.device]} MB first`
     case "loading":
-      return "Preparing the voice"
+      return state.pending && state.loadProgress !== null
+        ? `Downloading voice ${Math.round(state.loadProgress * 100)}%`
+        : "Preparing the voice"
     case "error":
-      return "Voice unavailable"
+      return "Could not load the voice"
     case "ready":
       if (state.error !== null) {
         return "Could not read the text"

@@ -3,10 +3,12 @@
 export type Device = "webgpu" | "wasm"
 
 export type ToWorker =
+  | { type: "load" }
   | { type: "split"; requestId: number; text: string }
   | { type: "generate"; requestId: number; index: number; text: string }
 
 export type FromWorker =
+  | { type: "idle"; device: Device }
   | { type: "loading"; device: Device; progress: number | null }
   | { type: "ready"; device: Device }
   | { type: "error"; message: string }

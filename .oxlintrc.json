@@ -16,13 +16,27 @@
     "react/only-export-components": "error",
     "typescript/no-floating-promises": "error",
     "typescript/no-misused-promises": "error",
-    "import/no-unassigned-import": ["error", { "allow": ["**/*.css"] }]
+    "import/no-unassigned-import": [
+      "error",
+      {
+        "allow": ["**/*.css", "./stream-iteration"]
+      }
+    ]
   },
   "overrides": [
     {
       "files": ["./src/components/ui/**"],
       "rules": {
         "react/only-export-components": "off"
+      }
+    },
+    {
+      "files": ["./test/**", "./tools/**"],
+      "env": {
+        "node": true
+      },
+      "rules": {
+        "no-await-in-loop": "off"
       }
     }
   ],

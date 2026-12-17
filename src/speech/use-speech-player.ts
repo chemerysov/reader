@@ -4,8 +4,8 @@ import { SpeechPlayer } from "./speech-player"
 
 let player: SpeechPlayer | null = null
 
-// One player for the whole app, created on first use so the model starts
-// downloading as soon as the page renders.
+// One player for the whole app, created on first use so that its worker looks
+// for the model in this browser as soon as the page renders.
 function getPlayer(): SpeechPlayer {
   player ??= new SpeechPlayer()
   return player

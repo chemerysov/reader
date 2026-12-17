@@ -1,5 +1,6 @@
 import { useEffect, useEffectEvent, useState } from "react"
 
+import { AboutDialog } from "@/components/about-dialog"
 import { EngineStatus } from "@/components/engine-status"
 import { Logo } from "@/components/logo"
 import { PlayerBar } from "@/components/player-bar"
@@ -14,8 +15,11 @@ export function App() {
 
   function toggle() {
     switch (state.status) {
+      case "idle":
+      case "loading":
       case "ready":
-        if (hasText) {
+      case "error":
+        if (hasText && !state.pending) {
           player.read(text)
         }
         return
@@ -29,6 +33,13 @@ export function App() {
   }
 
   const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
+    // Keys pressed in a dialog are its own: Escape closes it.
+    if (
+      event.target instanceof Element &&
+      event.target.closest('[role="dialog"]') !== null
+    ) {
+      return
+    }
     if (event.key === "Enter" && hasModifier(event)) {
       event.preventDefault()
       toggle()
@@ -50,7 +61,10 @@ export function App() {
             <Logo />
             Reader
           </div>
-          <EngineStatus state={state} />
+          <div className="flex items-center gap-1">
+            <EngineStatus state={state} />
+            <AboutDialog device={state.device} />
+          </div>
         </header>
         <main className="relative min-h-0 flex-1">
           <textarea
@@ -60,7 +74,7 @@ export function App() {
             aria-label="Text to read aloud"
             // oxlint-disable-next-line jsx-a11y/no-autofocus -- The page exists to take pasted text.
             autoFocus
-            className="size-full resize-none bg-transparent px-[max(1.5rem,calc((100%-42rem)/2))] pt-12 pb-32 text-[15px] leading-7 outline-none placeholder:text-muted-foreground/70"
+            className="size-full resize-none bg-transparent px-[max(1.5rem,calc((100%-42rem)/2))] pt-12 pb-32 text-[15px] leading-7 outline-none placeholder:text-muted-foreground/70 [@supports(-webkit-touch-callout:none)]:text-base"
           />
           <PlayerBar
             state={state}
