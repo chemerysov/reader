@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { locateChunks, splitLongSentence } from "./chunks"
+import { locateChunks, splitIntoChunks, splitLongSentence } from "./chunks"
 
 const words = (text: string) => text.split(/\s+/).filter(Boolean)
 
@@ -76,5 +76,25 @@ describe("locateChunks", () => {
     expect(locateChunks("One. Two. One.", ["One."], 5)).toEqual([
       { text: "One.", start: 10 },
     ])
+  })
+})
+
+describe("splitIntoChunks", () => {
+  it("gives the splitter one line at a time, and splits long sentences", () => {
+    const lines: string[] = []
+    const sentences = (line: string) => {
+      lines.push(line)
+      return line.split(/(?<=\.) /)
+    }
+    const long = "word ".repeat(80).trim()
+    expect(
+      splitIntoChunks(`To: ada@example.com\nOne. Two.\n\n${long}`, sentences)
+    ).toEqual([
+      "To: ada@example.com",
+      "One.",
+      "Two.",
+      ...splitLongSentence(long),
+    ])
+    expect(lines.every((line) => !line.includes("\n"))).toBe(true)
   })
 })

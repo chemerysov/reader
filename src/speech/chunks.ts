@@ -40,6 +40,22 @@ function breakIndex(text: string, maxLength: number): number {
   return maxLength
 }
 
+/**
+ * The chunks to speak, sentence by sentence, from a splitter of sentences.
+ * kokoro-js's splitter ends a sentence at each line break, but never gets past
+ * one that follows an email or web address, so it is given one line at a time.
+ */
+export function splitIntoChunks(
+  text: string,
+  sentences: (line: string) => string[]
+): string[] {
+  return text
+    .split("\n")
+    .flatMap((line) =>
+      sentences(line).flatMap((sentence) => splitLongSentence(sentence))
+    )
+}
+
 export type Chunk = { text: string; start: number }
 
 /**

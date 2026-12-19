@@ -2,7 +2,7 @@ import "./stream-iteration"
 
 import { env, KokoroTTS, TextSplitterStream } from "kokoro-js"
 
-import { locateChunks, splitLongSentence } from "./chunks"
+import { locateChunks, splitIntoChunks } from "./chunks"
 import type { Device, FromWorker, ToWorker } from "./messages"
 import { DTYPE, MODEL_ID, VOICE, VOICE_URL } from "./model"
 import { alignWords, spokenWords, type WordTiming } from "./timing"
@@ -128,11 +128,11 @@ function ensureLoaded() {
   })
 }
 
-function splitIntoChunks(text: string): string[] {
+function sentencesOf(line: string): string[] {
   const splitter = new TextSplitterStream()
-  splitter.push(text)
+  splitter.push(line)
   splitter.close()
-  return splitter.sentences.flatMap((sentence) => splitLongSentence(sentence))
+  return splitter.sentences
 }
 
 // One run at a time: ONNX Runtime refuses a second run of a session while one
@@ -212,7 +212,10 @@ if (!self.name.startsWith("em-pthread")) {
           requestId: message.requestId,
           chunks: locateChunks(
             message.text,
-            splitIntoChunks(message.text.slice(message.from, message.to)),
+            splitIntoChunks(
+              message.text.slice(message.from, message.to),
+              sentencesOf
+            ),
             message.from
           ),
         })

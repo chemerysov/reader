@@ -2,8 +2,9 @@
 // leaving the field, Done editing or Escape shows it, Edit brings the field
 // back, pointing at a sentence lights it up, clicking it reads from there,
 // selecting text reads just that, zooming keeps the text in place, Markdown
-// is rendered and read as shown, the view follows the reading line by line,
-// and the keys do what their buttons do. Nothing it plays is heard.
+// is rendered and read as shown, lines ending in an address are read, the
+// view follows the reading line by line, and the keys do what their buttons
+// do. Nothing it plays is heard.
 //   node test/interact.mjs          ENGINE=webkit or firefox for those
 import { mkdir, writeFile } from "node:fs/promises"
 
@@ -384,6 +385,23 @@ await button("Edit text").click()
 check(
   (await field.inputValue()) === markdown,
   "Edit shows the Markdown as it was written"
+)
+
+// A line that ends in an email or web address is read, and so are the lines
+// after it: kokoro-js's own splitter never got past such a line.
+await page.reload()
+await field.focus()
+await field.dispatchEvent("paste")
+await field.fill(
+  "Write to ada@example.com\nOr see https://example.com\nThe end."
+)
+await view.waitFor()
+await button("Read aloud").click()
+const { sentences: lineSentences } = await heard()
+check(
+  lineSentences.join(" / ") ===
+    "Write to ada@example.com / Or see https://example.com / The end.",
+  `lines ending in an email or web address are read (${lineSentences.join(" / ")})`
 )
 
 // The view holds the line being read a third of the way down, moving with
