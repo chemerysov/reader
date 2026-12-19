@@ -1,4 +1,4 @@
-# reader
+# reader.chemerysov.dev
 
 Reads text aloud in the browser, at https://reader.chemerysov.dev.
 

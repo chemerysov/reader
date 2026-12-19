@@ -13,7 +13,7 @@ import { ortMemory } from "./tools/ort-memory.ts"
 const commit = execFileSync("git", ["rev-parse", "HEAD"], {
   encoding: "utf8",
 }).trim()
-const source = `https://github.com/chemerysov/reader/tree/${commit}`
+const source = `https://github.com/chemerysov/reader.chemerysov.dev/tree/${commit}`
 const notices = licenses({ source })
 
 export default defineConfig({
